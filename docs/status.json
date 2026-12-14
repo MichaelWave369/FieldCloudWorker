@@ -1,11 +1,11 @@
 {
   "schema": "fielddeck.cloud-observation.v1",
   "receipt_kind": "observation_not_authorization",
-  "run_at": "2026-12-13T21:35:43+00:00",
-  "run_id": "49167005546",
+  "run_at": "2026-12-14T14:04:15+00:00",
+  "run_id": "49304248498",
   "trigger": "schedule",
-  "sha": "b1a71a8",
-  "run_url": "https://github.com/MichaelWave369/FieldCloudWorker/actions/runs/49167005546",
+  "sha": "3c0efb4",
+  "run_url": "https://github.com/MichaelWave369/FieldCloudWorker/actions/runs/49304248498",
   "overall": "ok",
   "results": [
     {
@@ -36,7 +36,7 @@
         "stars": 0,
         "open_issues_and_prs": 0
       },
-      "duration_s": 0.52
+      "duration_s": 0.872
     }
   ]
 }
