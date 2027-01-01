@@ -6,15 +6,19 @@ import {observationView,parseRegistry,parseArchiveIndex,inspectArchived,readByte
 const root=new URL("../docs/",import.meta.url);
 const read=async path=>readFile(new URL(path,root),"utf8");
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
-const status=await read("status.json"), history=await read("history.jsonl");
-const s=JSON.parse(status), at=instant(s.run_at);
+// Deterministic synthetic receipts, never the mutable production publication.
+const times=["2027-01-01T00:00:00Z","2027-01-01T06:00:00Z","2027-01-01T14:01:00Z","2027-01-01T15:01:00Z"];
+const rows=times.map((run_at,i)=>({schema:"fielddeck.cloud-history.v1",run_id:["1001","1002","1003","1003"][i],run_at,overall:"ok",ok_count:3,error_count:0}));
+const s={schema:"fielddeck.cloud-observation.v1",receipt_kind:"observation_not_authorization",run_at:times.at(-1),run_id:"1003",trigger:"push",sha:"abcdef0",run_url:runURL("1003"),overall:"ok",results:["heartbeat","repo_layout","github_repo_metrics"].map(task=>({task,kind:"observation",status:"ok"}))};
+const status=JSON.stringify(s), history=rows.map(r=>JSON.stringify(r)).join("\n"), at=instant(s.run_at);
 const indexText=await read("skillpulse/archive/index.json"), index=parseArchiveIndex(indexText);
 const registry=await read("skillpulse/registry.json");
 
-test("real retained history: measurements at explicit fresh clock",()=>{
+test("synthetic publication history, including repeated run ID",()=>{
   const v=observationView(status,history,at+3600000);
-  assert.equal(v.count,30);
-  assert.equal(v.intervals.length,29);
+  assert.equal(v.count,4);
+  assert.equal(v.uniqueRunCount,3);
+  assert.equal(v.intervals.length,3);
   const rows=history.trim().split("\n").map(JSON.parse);
   const gaps=rows.slice(1).map((r,i)=>Date.parse(r.run_at)-Date.parse(rows[i].run_at));
   assert.equal(v.meanGapMs,gaps.reduce((a,b)=>a+b,0)/gaps.length);
@@ -31,16 +35,23 @@ test("single receipt has no interval estimate",()=>{
   const v=observationView(status,history.trim().split("\n").at(-1),at);
   assert.equal(v.meanGapMs,null);assert.equal(v.maxGapMs,null);assert.equal(v.overEight,0);
 });
-test("bad, duplicate, inconsistent and oversized data fail closed",()=>{
+test("bad JSON keys, inconsistent and oversized data fail closed",()=>{
   const lines=history.trim().split("\n");
   const last=JSON.parse(lines.at(-1));
-  for(const h of [history+"\n"+lines.at(-1),JSON.stringify({...last,error_count:9}),JSON.stringify({...last,run_id:"1"}),"x".repeat(30001),lines.slice().reverse().join("\n")]){
+  for(const h of [JSON.stringify({...last,error_count:9}),JSON.stringify({...last,run_id:"1"}),"x".repeat(30001),lines.slice().reverse().join("\n")]){
     assert.throws(()=>observationView(status,h,at));
   }
   for(const change of [{run_id:"local"},{run_url:"https://example.com/"},{overall:s.overall==="ok"?"error":"ok"},{run_at:"2027-02-30T08:00:00Z"}]){
     assert.throws(()=>observationView(JSON.stringify({...s,...change}),history,at));
   }
   assert.throws(()=>instant("2027-02-30T08:00:00Z"));
+  for(const bad of ["2027-01-01T24:00:00Z","2027-01-01T12:60:00Z","2027-01-01T12:00:60Z","0000-01-01T00:00:00Z","2027-01-01T12:00:00+24:00","2027-01-01T12:00:00+01:60"]){
+    assert.throws(()=>instant(bad));
+    const invalid={...s,run_at:bad};
+    const replaced=JSON.stringify({...last,run_at:bad});
+    assert.throws(()=>observationView(JSON.stringify(invalid),replaced,at));
+  }
+  assert.equal(instant("2027-01-01T23:59:59+01:30"),Date.parse("2027-01-01T22:29:59Z"));
   assert.throws(()=>runURL("../secrets"));
   assert.throws(()=>runURL("123\n"));
   assert.throws(()=>observationView(status.replace('"run_id":','"run_id":"1","run_id":'),history,at));
