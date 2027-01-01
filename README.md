@@ -67,3 +67,11 @@ A fixed Scout-style mission view of the existing `github_repo_metrics` observati
 The mission record is deterministically derived from the already completed worker receipt. It binds the original receipt bytes with SHA-256, reports one of `OBSERVED_OK`/`OBSERVED_ERROR`, expires after eight hours, and carries hard zero model-call, write and authority budgets. The publisher recomputes and validates it before committing and deploying Pages. The preexisting `status.json` / `history.jsonl` schemas are unchanged so downstream FieldDeck, FieldAccord and Vessie observers remain compatible.
 
 The source digest is **not** a signature or operator authorization; it only detects changes relative to the same upstream status bytes. See [FCW-03 contract](docs/FCW-03-PHIBOT-CLOUD-MISSION.md). PhiBot runtime adoption of this untrusted evidence is a separate gate.
+
+## SkillPulse369 — R01 review-only pilot
+
+See [SkillPulse369](skillpulse/README.md) for the opt-in deterministic
+Drift Compass Lite, GitHub Relay Watch and Continuity Ark Sentinel projections.
+Run locally offline or perform an explicitly requested public run correlation.
+The separate manual workflow does not change the existing observation schedule
+or public receipt contracts. A skill result is evidence, never authority.
