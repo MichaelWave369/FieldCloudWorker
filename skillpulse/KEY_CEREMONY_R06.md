@@ -1,6 +1,6 @@
 # SkillPulse369 R06 — Key Ceremony and Revocation Ledger
 
-**Offline candidate v0.1**; depends on R05 (PR #8) and R04. Human-directed
+**Offline candidate v0.2 (owner/genesis-bound wire)**; depends on R05 (PR #8) and R04. Human-directed
 scope: advance key custody and revocation without real keys or enrollment.
 This is a bounded ledger verifier, not a key generator, signer, custody
 service, enrollment service, trusted clock, or production trust policy.
@@ -13,7 +13,14 @@ trusted channels. No anchors come from the untrusted ledger. The owner key
 is a claim about custody, not proved GitHub identity. A matching chain
 establishes consistency and signatures relative to those anchors, not
 that they were honestly distributed. A previously trusted but stale head
-can still be replayed if the caller uses an old external pin. State
+can still be replayed if the caller uses an old external pin. An extracted
+pre-revocation R05 snapshot plus owner signature is still independently
+R05-usable with the former source/reviewer keys and a stale snapshot pin
+until that snapshot expires (at most 30 days from its asserted issuance),
+subject to R04/R05 freshness checks. Revocation is not instant or enforced
+globally; the current pin must be replaced via a trusted custody channel.
+Event/snapshot times are owner-asserted, not independently timestamped;
+monotonicity and the supplied clock do not prevent owner backdating. State
 persistence, secure head distribution and atomic anti-rollback storage are
 not implemented. No real owner keys, source keys or candidate registry
 updates are authorized. No private keys accepted by the verifier.
@@ -43,15 +50,37 @@ evaluation time; prior snapshots may expire or overlap. No future event.
 Successive issuance times are strictly increasing. The current snapshot
 remains compatible with R05.
 
-### Event line — skillpulse.key-ceremony-event.v0.1
+### Event line — skillpulse.key-ceremony-event.v0.2
 
 Fields (exact): schema, sequence (decimal string of 1-based block index),
 previous_block_sha256 (64 lowercase hex, all zero for genesis; otherwise
 exact preceding block digest), snapshot_sha256 (SHA-256 of snapshot line),
-event_at (canonical UTC timestamp), action (ADD/ROTATE/REVOKE/RENEW),
+owner_key_sha256 (must exactly match the externally pinned raw owner key
+digest), ledger_id (must exactly match the ID independently recomputed
+from that owner digest and the exact genesis snapshot bytes), event_at (canonical UTC timestamp), action (ADD/ROTATE/REVOKE/RENEW),
 repository (exact R04 candidate or literal none for RENEW).
 
-### Seal line — skillpulse.key-ceremony-seal.v0.1
+Compute the constant lowercase ledger ID for all events as:
+
+```
+SHA256(b"SkillPulse369/R06/ledger-id/v0.2\x00"
+       + RAW32(owner_key_sha256)
+       + RAW32(SHA256(genesis_snapshot_line)))
+```
+
+RAW32 decodes the 64 lowercase hexadecimal digest to its exact 32 bytes.
+The external head pin transitively binds it and the owner digest through
+every event and predecessor hash. Every ADD/ROTATE proof signs those
+exact owner- and genesis-bound event bytes. A second owner cannot reuse
+proofs signed for the first owner by re-signing the owner event/snapshot;
+changing those two fields also changes the proof message. Different
+genesis snapshot bytes produce different IDs for the same owner. Identical
+owner and genesis snapshot bytes deliberately identify the same ledger
+namespace; divergent valid histories still require a genuinely current
+external head pin. This is not durable fork detection or identity proof.
+No silent v0.1 fallback: the pre-freeze event/seal format is rejected.
+
+### Seal line — skillpulse.key-ceremony-seal.v0.2
 
 Fields (exact): schema, owner_event_signature, snapshot_signature,
 source_proof, reviewer_proof. Signature is 128 lowercase hex (64 raw bytes).
@@ -61,10 +90,14 @@ the **same event bytes** under different proof labels. For REVOKE/RENEW
 both proofs must equal the literal string none. Domain construction reuses
 the R05 Ed25519 primitive:
 `b"SkillPulse369/R05\x00" + ASCII label + b"\x00" + raw_line`.
-The labels are `snapshot`, `r06-owner-event`, `r06-source-proof`,
-`r06-reviewer-proof`. These are disjoint from R05 offer/receipt/review
-labels. The event binds the exact snapshot, sequence and predecessor.
-R05's reviewed-candidate strict point/subgroup verification is reused.
+The labels are `snapshot`, `r06-v02-owner-event`, `r06-v02-source-proof`,
+`r06-v02-reviewer-proof`. New event/PoP labels are disjoint from v0.1 and
+R05 offer/receipt/review labels; the unchanged R05 snapshot label keeps
+snapshot compatibility deliberately. The event binds exact snapshot,
+sequence, predecessor, owner digest and ledger ID. R05 strict point/subgroup
+verification is reused, with an explicit R06 pre-check that the Ed25519 S
+scalar (last 32 signature bytes, little endian) is less than the group
+order, before calling the existing libsodium verifier.
 
 ## Transition rules
 
@@ -86,11 +119,13 @@ requires a separate reviewed policy.
 ## Output and human gate
 
 `REVIEW_ONLY / LEDGER_HEAD_MATCHED` (exit 0) means supplied current
-head pin and all bounded chain checks matched. Returns head and current
-snapshot digests, exact snapshot_id, active/revoked counts and reference
+head pin and all bounded chain checks matched. The v0.2 result returns
+ledger ID, head and current snapshot digests, exact snapshot_id, active/revoked counts and reference
 time, and actual libsodium backend version. `HOLD` (exit 1) returns static
 reason only, no partial proof. Unexpected Python errors and malformed CLI
-arguments return static HOLD without echoing inputs. A native crash,
+arguments (including abbreviated or repeated options) return static HOLD
+without echoing inputs. Conventional `--help` is informational, exit 0
+without a verification receipt. A native crash,
 termination or missing/malformed output still means HOLD for consumers;
 never treat exit 0 alone (including help) as approval.
 Every output has authority_granted, enrollment_granted, source_verified,
@@ -110,12 +145,15 @@ file replacement between hashing and loading. Missing/incompatible
 crypto backend or invalid pin fails closed. Hosted pull-request runs
 cannot skip the R06 crypto class; missing prerequisites fail the gate and
 the actual supported version is printed as `R06_CRYPTO_PROOF`. Skipped
-crypto fixture tests outside PR context never count as tested.
+crypto fixture tests outside PR context never count as tested. The Linux
+hosted PR suite also verifies a real signed disposable fixture through
+the actual loaded libsodium file with its explicit path and SHA-256 pin;
+non-Linux local runs report that platform-specific test as skipped.
 
 Requirements: KC-01 bounded strict wire and external anchors; KC-02 complete
 hash links, monotonic sequence/time and head freshness; KC-03 authorized
 transition semantics and historical key-reuse rejection; KC-04 source and
-reviewer PoP + two owner signatures with domain separation; KC-05 no
+reviewer PoP + two owner signatures with owner/genesis binding and domain separation; KC-05 no
 authority/secret/live effects; KC-06 fixture-based regression and independent
 review. Actual key ceremony, owner root transition, trusted anchor delivery,
 append-only durable storage, compare-and-swap custody, network and fleet

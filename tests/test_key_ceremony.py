@@ -44,7 +44,7 @@ class CeremonyOutputTests(unittest.TestCase):
     def test_reserved_result_fields_cannot_be_overridden(self):
         out = kc.result("HOLD", "TEST", schema="untrusted",
                         **dict.fromkeys((*FLAGS, "ledger_chain_verified"), True))
-        self.assertEqual(out["schema"], "skillpulse.key-ceremony-verification.v0.1")
+        self.assertEqual(out["schema"], "skillpulse.key-ceremony-verification.v0.2")
         for flag in (*FLAGS, "ledger_chain_verified"):
             self.assertIs(out[flag], False)
 
@@ -96,15 +96,21 @@ class CeremonyTests(unittest.TestCase):
         snapshot = encode({"schema":"skillpulse.trust-snapshot.v0.1", "snapshot_id":str(index),
                            "issued_at":clock, "expires_at":"2027-01-02T00:00:00Z",
                            "authority":"none", "entries":entries, **(snapshot_change or {})})
-        event = encode({"schema":"skillpulse.key-ceremony-event.v0.1", "sequence":str(index),
+        owner_pin = digest(bytes.fromhex(self.public[owner]))
+        # Independent fixture formulation, not the verifier's ID helper.
+        genesis = before[0][0] if before else snapshot
+        ledger_id = digest(b"SkillPulse369/R06/ledger-id/v0.2\x00" +
+                           bytes.fromhex(owner_pin) + bytes.fromhex(digest(genesis)))
+        event = encode({"schema":"skillpulse.key-ceremony-event.v0.2", "sequence":str(index),
+                        "owner_key_sha256":owner_pin, "ledger_id":ledger_id,
                         "previous_block_sha256":digest(b"\n".join(before[-1])) if before else "0"*64,
                         "snapshot_sha256":digest(snapshot), "event_at":clock, "action":action,
                         "repository":repo, **(event_change or {})})
-        seal = encode({"schema":"skillpulse.key-ceremony-seal.v0.1",
-                       "owner_event_signature":self.sign(owner, "r06-owner-event", event),
+        seal = encode({"schema":"skillpulse.key-ceremony-seal.v0.2",
+                       "owner_event_signature":self.sign(owner, "r06-v02-owner-event", event),
                        "snapshot_signature":self.sign(owner, "snapshot", snapshot),
-                       "source_proof":self.sign(source, "r06-source-proof", event) if source else "none",
-                       "reviewer_proof":self.sign(review, "r06-reviewer-proof", event) if review else "none",
+                       "source_proof":self.sign(source, "r06-v02-source-proof", event) if source else "none",
+                       "reviewer_proof":self.sign(review, "r06-v02-reviewer-proof", event) if review else "none",
                        **(seal_change or {})})
         return (snapshot, event, seal)
 
@@ -150,6 +156,7 @@ class CeremonyTests(unittest.TestCase):
         c = self.full_chain()
         out = self.check(c,"LEDGER_HEAD_MATCHED","REVIEW_ONLY")
         self.assertEqual(out["snapshot_id"],"5")
+        self.assertEqual(out["ledger_id"],json.loads(c[0][1])["ledger_id"])
         self.assertEqual(out["backend_version"],trust.SodiumVerifier().version)
         self.assertEqual((out["active_count"],out["revoked_count"]),(1,1))
         self.assertEqual(out["snapshot_sha256"],digest(c[-1][0]))
@@ -163,7 +170,65 @@ class CeremonyTests(unittest.TestCase):
         self.check(c,"INVALID_EXTERNAL_PIN",key_pin="a")
         self.check(c,"HEAD_PIN_MISMATCH",head="0"*64)
         c = [self.block([],1,[self.entry()],"ADD",DECK,"source","review",owner="source")]
-        self.check(c,"SIGNATURE_MISMATCH")
+        self.check(c,"EVENT_OWNER_MISMATCH")
+
+    def test_owner_and_genesis_ledger_binding(self):
+        genesis = self.genesis()[0]
+        snapshot, raw_event, raw_seal = genesis
+        second_owner = self.public["bot"]
+        second_pin = digest(bytes.fromhex(second_owner))
+        seal = json.loads(raw_seal)
+        # Re-sign original event/snapshot under another owner, leaving both
+        # source/reviewer proofs exactly unchanged (formerly accepted).
+        seal["owner_event_signature"] = self.sign("bot","r06-v02-owner-event",raw_event)
+        seal["snapshot_signature"] = self.sign("bot","snapshot",snapshot)
+        self.check([(snapshot,raw_event,encode(seal))],"EVENT_OWNER_MISMATCH",
+                   key=second_owner,key_pin=second_pin)
+        # Correct the owner and ledger ID, but preserve the stolen proofs.
+        changed = json.loads(raw_event)
+        changed["owner_key_sha256"] = second_pin
+        changed["ledger_id"] = digest(b"SkillPulse369/R06/ledger-id/v0.2\x00" +
+                                      bytes.fromhex(second_pin) + bytes.fromhex(digest(snapshot)))
+        event = encode(changed)
+        seal["owner_event_signature"] = self.sign("bot","r06-v02-owner-event",event)
+        self.check([(snapshot,event,encode(seal))],"SIGNATURE_MISMATCH",
+                   key=second_owner,key_pin=second_pin)
+        # Genuinely re-authorized proofs with distinct keys may verify only
+        # relative to the explicitly supplied second owner's anchors.
+        seal["source_proof"] = self.sign("source","r06-v02-source-proof",event)
+        seal["reviewer_proof"] = self.sign("review","r06-v02-reviewer-proof",event)
+        self.check([(snapshot,event,encode(seal))],"LEDGER_HEAD_MATCHED","REVIEW_ONLY",
+                   key=second_owner,key_pin=second_pin)
+
+    def test_ledger_id_is_fixed_and_bound_to_genesis(self):
+        c = self.genesis()
+        other = self.block([],1,[self.entry()],"ADD",DECK,"source","review",
+                           snapshot_change={"expires_at":"2027-01-03T00:00:00Z"})
+        different_id = json.loads(other[1])["ledger_id"]
+        self.assertNotEqual(different_id,json.loads(c[0][1])["ledger_id"])
+        self.check([*c,self.block(c,2,[self.entry()],"RENEW","none",
+                                event_change={"ledger_id":different_id})],"LEDGER_ID_MISMATCH")
+        self.check([self.block([],1,[self.entry()],"ADD",DECK,"source","review",
+                               event_change={"owner_key_sha256":"0"*64})],"EVENT_OWNER_MISMATCH")
+        self.check([self.block([],1,[self.entry()],"ADD",DECK,"source","review",
+                               event_change={"ledger_id":"0"*64})],"LEDGER_ID_MISMATCH")
+
+    def test_v01_event_and_seal_rejected(self):
+        c = self.genesis()
+        snap,event,seal = c[0]
+        prior_event = json.loads(event)
+        prior_event["schema"] = "skillpulse.key-ceremony-event.v0.1"
+        self.check([(snap,encode(prior_event),seal)],"UNSUPPORTED_SCHEMA")
+        prior_event.pop("owner_key_sha256")
+        prior_event.pop("ledger_id")
+        self.check([(snap,encode(prior_event),seal)],"UNEXPECTED_FIELDS")
+        # A well-formed v0.2 event cannot accept an old-domain proof.
+        old_label = json.loads(seal)
+        old_label["source_proof"] = self.sign("source","r06-source-proof",event)
+        self.check([(snap,event,encode(old_label))],"SIGNATURE_MISMATCH")
+        prior_seal = json.loads(seal)
+        prior_seal["schema"] = "skillpulse.key-ceremony-seal.v0.1"
+        self.check([(snap,event,encode(prior_seal))],"UNSUPPORTED_SCHEMA")
 
     def test_broken_predecessor_and_sequence_even_with_valid_signatures(self):
         c = self.genesis()
@@ -192,7 +257,7 @@ class CeremonyTests(unittest.TestCase):
             self.check([(c[0][0],c[0][1],encode(seal))],"SIGNATURE_MISMATCH")
         c = self.genesis()
         s = json.loads(c[0][2])
-        s["source_proof"] = self.sign("source","r06-reviewer-proof",c[0][1])
+        s["source_proof"] = self.sign("source","r06-v02-reviewer-proof",c[0][1])
         self.check([(c[0][0],c[0][1],encode(s))],"SIGNATURE_MISMATCH")
         c = [self.block([],1,[self.entry()],"ADD",DECK,"review","source")]
         self.check(c,"SIGNATURE_MISMATCH")
@@ -340,6 +405,27 @@ class CeremonyTests(unittest.TestCase):
             out = self.check(c,"UNEXPECTED_FAILURE")
         self.assertNotIn("private exception detail",json.dumps(out))
 
+    def test_actual_pinned_backend(self):
+        if not sys.platform.startswith("linux"):
+            if PR_CRYPTO_REQUIRED:
+                self.fail("Required hosted pinned-library proof expects Linux")
+            self.skipTest("Positive installed-library path proof uses Linux /proc/self/maps")
+        # Keep the actual validated library loaded while locating its mapping.
+        crypto = trust.SodiumVerifier()
+        mapped = set()
+        for line in Path("/proc/self/maps").read_text().splitlines():
+            fields = line.split(maxsplit=5)
+            if len(fields) == 6 and fields[5].startswith("/"):
+                path = Path(fields[5])
+                if path.name.startswith("libsodium.so") and path.is_file():
+                    mapped.add(path.resolve())
+        self.assertEqual(len(mapped),1,"Expected exactly one loaded libsodium file")
+        lib = next(iter(mapped))
+        self.assertLessEqual(lib.stat().st_size, trust.MAX_LIBRARY_BYTES)
+        self.check(self.genesis(),"LEDGER_HEAD_MATCHED","REVIEW_ONLY",
+                   library_path=str(lib),library_sha256=digest(lib.read_bytes()))
+        self.assertTrue(crypto.version)
+
     def test_cli_static_hold_boundary(self):
         c = self.genesis()
         owner = self.public["owner"]
@@ -356,6 +442,11 @@ class CeremonyTests(unittest.TestCase):
                 for flag in (*FLAGS,"ledger_chain_verified"):
                     self.assertIs(out[flag],False)
             f.write_bytes(b"\n".join(c[0])+b"\n")
+            abbreviated = ["--current-head" if x == "--current-head-sha256" else x for x in args]
+            for argv in (abbreviated, args+["--as-of",NOW], args+["--ledger="+str(f)]):
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(kc.main(argv),1)
+                self.assertEqual(json.loads(buf.getvalue())["reason"],"INVALID_CLI_ARGUMENTS")
             with contextlib.redirect_stdout(io.StringIO()) as buf:
                 self.assertEqual(kc.main(args+["--libsodium-path",str(f)]),1)
             self.assertEqual(json.loads(buf.getvalue())["reason"],"INVALID_LIBRARY_PIN")
@@ -368,9 +459,10 @@ class CeremonyTests(unittest.TestCase):
     def test_current_snapshot_works_with_r05_and_revocation_holds(self):
         c = self.full_chain()
         head = self.check(c,disposition="REVIEW_ONLY")
-        snap = c[-1][0]
         owner = self.public["owner"]
-        def signed_evidence(repo, role, source, review):
+        def signed_evidence(repo, role, source, review, block=None, snapshot_pin=None):
+            chosen = c[-1] if block is None else block
+            snap = chosen[0]
             o,r,p = [json.loads((FIX/name).read_bytes()) for name in ("offer.json","receipt.json","review-pin.json")]
             o.update(repository=repo,role=role,issued_at="2027-01-01T00:06:00Z")
             ob=encode(o)
@@ -379,17 +471,26 @@ class CeremonyTests(unittest.TestCase):
             p.update(repository=repo,offer_sha256=digest(ob),receipt_sha256=digest(rb))
             pb=encode(p)
             sig=encode({"schema":"skillpulse.trust-signatures.v0.1",
-                        "snapshot_signature":json.loads(c[-1][2])["snapshot_signature"],
+                        "snapshot_signature":json.loads(chosen[2])["snapshot_signature"],
                         "offer_signature":self.sign(source,"offer",ob),
                         "receipt_signature":self.sign(source,"receipt",rb),
                         "review_pin_signature":self.sign(review,"review-pin",pb)})
             return trust.verify(ob,rb,pb,snap,sig,owner,digest(bytes.fromhex(owner)),
-                                head["snapshot_sha256"],NOW)
+                                head["snapshot_sha256"] if snapshot_pin is None else snapshot_pin,NOW)
         active=signed_evidence(BOT,"SCOUT_EVIDENCE","bot","botreview")
         self.assertEqual(active["disposition"],"REVIEW_ONLY",active)
         revoked=signed_evidence(DECK,"OBSERVATION_DISPLAY","source2","review2")
         self.assertEqual(revoked["reason"],"CANDIDATE_KEY_REVOKED",revoked)
-        for out in (active,revoked):
+        # Explicit limitation: R05 has no live revocation lookup. A previously
+        # active signed snapshot, supplied with its stale pin, still matches
+        # within its validity window; current pins refuse stale evidence.
+        stale = signed_evidence(DECK,"OBSERVATION_DISPLAY","source2","review2",
+                                block=c[1],snapshot_pin=digest(c[1][0]))
+        self.assertEqual(stale["disposition"],"REVIEW_ONLY",stale)
+        wrong_pin = signed_evidence(DECK,"OBSERVATION_DISPLAY","source2","review2",block=c[1])
+        self.assertEqual(wrong_pin["reason"],"SNAPSHOT_PIN_MISMATCH",wrong_pin)
+        self.check(c[:2],"HEAD_PIN_MISMATCH",head=head["head_sha256"])
+        for out in (active,revoked,stale,wrong_pin):
             for flag in FLAGS:
                 self.assertIs(out[flag],False)
 

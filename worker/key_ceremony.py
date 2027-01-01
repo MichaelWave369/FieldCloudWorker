@@ -1,4 +1,5 @@
 """R06 bounded offline signed key-ceremony ledger verifier (no authority)."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -11,15 +12,22 @@ MAX_BLOCKS = 32
 MAX_LEDGER_BYTES = MAX_BLOCKS * 3 * (p.MAX_BYTES + 1)
 ZERO = "0" * 64
 KEY_FIELDS = ("source_public_key", "review_public_key")
-EVENT_LABEL = "r06-owner-event"
-SOURCE_LABEL = "r06-source-proof"
-REVIEW_LABEL = "r06-reviewer-proof"
+EVENT_LABEL = "r06-v02-owner-event"
+SOURCE_LABEL = "r06-v02-source-proof"
+REVIEW_LABEL = "r06-v02-reviewer-proof"
+LEDGER_ID_DOMAIN = b"SkillPulse369/R06/ledger-id/v0.2\x00"
+
+
+def ledger_id(owner_key_sha256, genesis_snapshot_raw):
+    # Both inputs have fixed-length digests. No owner/ledger choice from JSON.
+    return p.sha(LEDGER_ID_DOMAIN + bytes.fromhex(owner_key_sha256)
+                 + bytes.fromhex(p.sha(genesis_snapshot_raw)))
 
 
 def result(disposition, reason, verified=False, **extra):
     return {
         **extra,
-        "schema": "skillpulse.key-ceremony-verification.v0.1",
+        "schema": "skillpulse.key-ceremony-verification.v0.2",
         "disposition": disposition,
         "reason": reason,
         "ledger_chain_verified": verified,
@@ -121,15 +129,18 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of, *,
         p.need(p.sha(bytes.fromhex(owner_key)) == owner_key_sha256, "OWNER_KEY_PIN_MISMATCH")
         chain = blocks(raw)
         p.need(p.sha(b"\n".join(chain[-1])) == current_head_sha256, "HEAD_PIN_MISMATCH")
+        expected_ledger_id = ledger_id(owner_key_sha256, chain[0][0])
         crypto = trust.SodiumVerifier(library_path, library_sha256)
         p.need(crypto.valid_point(bytes.fromhex(owner_key)), "INVALID_PUBLIC_KEY")
         previous, used = {}, {owner_key}
         previous_hash, previous_time = ZERO, None
         for index, (snapshot_raw, event_raw, seal_raw) in enumerate(chain, 1):
             snap, current, issued, expiry = registry(snapshot_raw, index, now, crypto, owner_key)
-            e = p.parse(event_raw, "skillpulse.key-ceremony-event.v0.1",
+            e = p.parse(event_raw, "skillpulse.key-ceremony-event.v0.2",
                         ("sequence", "previous_block_sha256", "snapshot_sha256",
-                         "event_at", "action", "repository"))
+                         "owner_key_sha256", "ledger_id", "event_at", "action", "repository"))
+            p.need(e["owner_key_sha256"] == owner_key_sha256, "EVENT_OWNER_MISMATCH")
+            p.need(e["ledger_id"] == expected_ledger_id, "LEDGER_ID_MISMATCH")
             p.need(e["sequence"] == str(index), "SEQUENCE_MISMATCH")
             p.need(e["previous_block_sha256"] == previous_hash, "PREDECESSOR_MISMATCH")
             p.need(e["snapshot_sha256"] == p.sha(snapshot_raw), "SNAPSHOT_HASH_MISMATCH")
@@ -138,7 +149,7 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of, *,
             if index == len(chain):
                 p.need(issued <= now < expiry, "HEAD_SNAPSHOT_INACTIVE")
             fresh = transition(previous, current, e["action"], e["repository"], used)
-            seal = p.parse(seal_raw, "skillpulse.key-ceremony-seal.v0.1",
+            seal = p.parse(seal_raw, "skillpulse.key-ceremony-seal.v0.2",
                            ("owner_event_signature", "snapshot_signature", "source_proof", "reviewer_proof"))
             checks = [(owner_key, seal["owner_event_signature"], EVENT_LABEL, event_raw),
                       (owner_key, seal["snapshot_signature"], "snapshot", snapshot_raw)]
@@ -149,12 +160,15 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of, *,
                 p.need(seal["source_proof"] == seal["reviewer_proof"] == "none", "UNEXPECTED_KEY_PROOF")
             for key, sig, label, payload in checks:
                 p.need(p.matches(sig, trust.SIG), "INVALID_SIGNATURE_FORMAT")
+                p.need(int.from_bytes(bytes.fromhex(sig)[32:], "little") < trust.GROUP_ORDER,
+                       "SIGNATURE_MISMATCH")
                 p.need(crypto.signature_valid(key, sig, label, payload), "SIGNATURE_MISMATCH")
             used.update(fresh)
             previous, previous_time = current, issued
             previous_hash = p.sha(b"\n".join((snapshot_raw, event_raw, seal_raw)))
         return result("REVIEW_ONLY", "LEDGER_HEAD_MATCHED", True,
-                      head_sha256=previous_hash, snapshot_sha256=p.sha(snapshot_raw),
+                      head_sha256=previous_hash, ledger_id=expected_ledger_id,
+                      snapshot_sha256=p.sha(snapshot_raw),
                       snapshot_id=snap["snapshot_id"], owner_key_sha256=owner_key_sha256,
                       active_count=sum(x["state"] == trust.ACTIVE for x in previous.values()),
                       revoked_count=sum(x["state"] == "REVOKED" for x in previous.values()),
@@ -165,12 +179,19 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of, *,
         return result("HOLD", "UNEXPECTED_FAILURE")
 
 
+class StoreOnce(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error("duplicate option")
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
-    cli = trust.HoldArgumentParser(description=__doc__)
+    cli = trust.HoldArgumentParser(description=__doc__, allow_abbrev=False)
     for option in ("ledger", "owner-key", "owner-key-sha256", "current-head-sha256", "as-of"):
-        cli.add_argument("--"+option, required=True)
-    cli.add_argument("--libsodium-path")
-    cli.add_argument("--libsodium-sha256")
+        cli.add_argument("--"+option, required=True, action=StoreOnce)
+    cli.add_argument("--libsodium-path", action=StoreOnce)
+    cli.add_argument("--libsodium-sha256", action=StoreOnce)
     try:
         args = cli.parse_args(argv)
         output = verify(read_ledger(args.ledger), args.owner_key, args.owner_key_sha256,
