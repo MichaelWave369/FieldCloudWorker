@@ -75,3 +75,7 @@ Drift Compass Lite, GitHub Relay Watch and Continuity Ark Sentinel projections.
 Run locally offline or perform an explicitly requested public run correlation.
 The separate manual workflow does not change the existing observation schedule
 or public receipt contracts. A skill result is evidence, never authority.
+
+R02 adds bounded public acquisition diagnostics and at most one transient retry.
+See the [versioned diagnostic contract](skillpulse/README.md#r02-diagnostic-contract).
+The manual workflow remains unscheduled and credential-free.
