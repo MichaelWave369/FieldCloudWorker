@@ -88,15 +88,29 @@ requires a separate reviewed policy.
 `REVIEW_ONLY / LEDGER_HEAD_MATCHED` (exit 0) means supplied current
 head pin and all bounded chain checks matched. Returns head and current
 snapshot digests, exact snapshot_id, active/revoked counts and reference
-time. `HOLD` (exit 1) returns static reason only, no partial proof.
+time, and actual libsodium backend version. `HOLD` (exit 1) returns static
+reason only, no partial proof. Unexpected Python errors and malformed CLI
+arguments return static HOLD without echoing inputs. A native crash,
+termination or missing/malformed output still means HOLD for consumers;
+never treat exit 0 alone (including help) as approval.
 Every output has authority_granted, enrollment_granted, source_verified,
 review_verified and check_claims_verified false. Signature/ledger match
 does not authorize R05 trust anchors, real keys or check execution. R06
 does not call the existing runtime or schedule. No persistent writes,
 network, data-supplied commands or private key material processing.
-Uses R05 optional libsodium runtime; disposable OpenSSL signer in tests
-only. Missing crypto backend fails closed; skipped crypto fixture tests
-do not count as tested.
+Uses the landed R05 optional libsodium runtime (stable >= 1.0.18);
+disposable OpenSSL signer in tests only. The version floor checks API
+compatibility, not package authenticity. By default the trusted OS, loader
+and runtime environment are assumed. The operator may provide both
+`--libsodium-path` (absolute trusted local path) and
+`--libsodium-sha256` (independently obtained lowercase digest); R05 checks
+the bounded regular file before loading. Neither is ledger-controlled,
+and neither protects against a hostile loader, transitive dependency or
+file replacement between hashing and loading. Missing/incompatible
+crypto backend or invalid pin fails closed. Hosted pull-request runs
+cannot skip the R06 crypto class; missing prerequisites fail the gate and
+the actual supported version is printed as `R06_CRYPTO_PROOF`. Skipped
+crypto fixture tests outside PR context never count as tested.
 
 Requirements: KC-01 bounded strict wire and external anchors; KC-02 complete
 hash links, monotonic sequence/time and head freshness; KC-03 authorized
@@ -105,5 +119,6 @@ reviewer PoP + two owner signatures with domain separation; KC-05 no
 authority/secret/live effects; KC-06 fixture-based regression and independent
 review. Actual key ceremony, owner root transition, trusted anchor delivery,
 append-only durable storage, compare-and-swap custody, network and fleet
-admission are deferred. R05 must be approved and landed before R06 can be
-retargeted to main and considered for human security approval.
+admission are deferred. R05 is landed; R06 remains a separate offline
+candidate requiring exact-head independent code/security review, hosted
+non-skipped proof and explicit owner security approval before merge.

@@ -4,6 +4,7 @@ import ctypes.util
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -35,10 +36,31 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-@unittest.skipUnless(EXE and SODIUM, "OpenSSL test signer and libsodium runtime required; R06 proof skipped")
+PR_CRYPTO_REQUIRED = (os.environ.get("GITHUB_ACTIONS") == "true"
+                      and os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
+
+
+class CeremonyOutputTests(unittest.TestCase):
+    def test_reserved_result_fields_cannot_be_overridden(self):
+        out = kc.result("HOLD", "TEST", schema="untrusted",
+                        **dict.fromkeys((*FLAGS, "ledger_chain_verified"), True))
+        self.assertEqual(out["schema"], "skillpulse.key-ceremony-verification.v0.1")
+        for flag in (*FLAGS, "ledger_chain_verified"):
+            self.assertIs(out[flag], False)
+
+    def test_pr_requires_crypto(self):
+        if PR_CRYPTO_REQUIRED:
+            self.assertTrue(EXE, "PR key ceremony proof requires OpenSSL")
+            self.assertTrue(SODIUM, "PR key ceremony proof requires libsodium")
+            print("R06_CRYPTO_PROOF: required on PR; libsodium " + trust.SodiumVerifier().version, flush=True)
+
+
+@unittest.skipUnless((EXE and SODIUM) or PR_CRYPTO_REQUIRED, "OpenSSL test signer and libsodium runtime required; R06 proof skipped")
 class CeremonyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not (EXE and SODIUM):
+            raise RuntimeError("Required PR key ceremony proof dependencies unavailable")
         cls.temp = tempfile.TemporaryDirectory(prefix="r06-test-")
         cls.addClassCleanup(cls.temp.cleanup)
         cls.directory = Path(cls.temp.name)
@@ -110,12 +132,12 @@ class CeremonyTests(unittest.TestCase):
         return chain
 
     def check(self, chain, reason=None, disposition="HOLD", now=NOW,
-              raw=None, head=None, key=None, key_pin=None):
+              raw=None, head=None, key=None, key_pin=None, **options):
         b = b"".join(b"\n".join(block)+b"\n" for block in chain) if raw is None else raw
         owner = self.public["owner"] if key is None else key
         pin = digest(bytes.fromhex(self.public["owner"])) if key_pin is None else key_pin
         tag = digest(b"\n".join(chain[-1])) if head is None else head
-        out = kc.verify(b, owner, pin, tag, now)
+        out = kc.verify(b, owner, pin, tag, now, **options)
         self.assertEqual(out["disposition"], disposition, out)
         if reason is not None:
             self.assertEqual(out["reason"], reason, out)
@@ -128,6 +150,7 @@ class CeremonyTests(unittest.TestCase):
         c = self.full_chain()
         out = self.check(c,"LEDGER_HEAD_MATCHED","REVIEW_ONLY")
         self.assertEqual(out["snapshot_id"],"5")
+        self.assertEqual(out["backend_version"],trust.SodiumVerifier().version)
         self.assertEqual((out["active_count"],out["revoked_count"]),(1,1))
         self.assertEqual(out["snapshot_sha256"],digest(c[-1][0]))
         self.assertEqual(out["head_sha256"],digest(b"\n".join(c[-1])))
@@ -269,6 +292,78 @@ class CeremonyTests(unittest.TestCase):
             f.write_bytes(b"x"*(kc.MAX_LEDGER_BYTES+1))
             with self.assertRaisesRegex(Exception,"INPUT_SIZE"):
                 kc.read_ledger(f)
+
+    def test_noncanonical_scalars_and_degenerate_points(self):
+        c = self.genesis()
+        for field in ("owner_event_signature", "snapshot_signature", "source_proof", "reviewer_proof"):
+            for point in (bytes(32), trust.IDENTITY, bytes.fromhex("ec" + "ff"*30 + "7f")):
+                seal = json.loads(c[0][2])
+                seal[field] = point.hex() + seal[field][64:]
+                self.check([(c[0][0], c[0][1], encode(seal))], "SIGNATURE_MISMATCH")
+            seal = json.loads(c[0][2])
+            sig = bytes.fromhex(seal[field])
+            scalar = int.from_bytes(sig[32:], "little")
+            self.assertLess(scalar, trust.GROUP_ORDER)
+            seal[field] = (sig[:32] + (scalar + trust.GROUP_ORDER).to_bytes(32, "little")).hex()
+            self.check([(c[0][0], c[0][1], encode(seal))], "SIGNATURE_MISMATCH")
+        for raw in (bytes(32), trust.IDENTITY):
+            self.check(c, "INVALID_PUBLIC_KEY", key=raw.hex(), key_pin=digest(raw))
+            row = {**self.entry(), "review_public_key":raw.hex()}
+            self.check([self.block([],1,[row],"ADD",DECK,"source","review")], "INVALID_PUBLIC_KEY")
+
+    def test_historical_cross_role_key_reuse(self):
+        c = self.rotated()
+        row = self.entry(source="bot", review="source")
+        self.check([*c, self.block(c,3,[row],"ROTATE",DECK,"bot","source")],
+                   "HISTORICAL_KEY_REUSE")
+
+    def test_maximum_valid_chain(self):
+        c = self.genesis()
+        for index in range(2, kc.MAX_BLOCKS + 1):
+            c.append(self.block(c,index,[self.entry()],"RENEW","none"))
+        self.assertEqual(self.check(c, "LEDGER_HEAD_MATCHED", "REVIEW_ONLY")["snapshot_id"],str(kc.MAX_BLOCKS))
+        c.append(self.block(c,kc.MAX_BLOCKS+1,[self.entry()],"RENEW","none"))
+        self.check(c,"INVALID_LEDGER_FRAMING")
+
+    def test_pinned_backend_option_and_unexpected_failure(self):
+        c = self.genesis()
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp)/"fixture"
+            lib.write_bytes(b"not a native library")
+            self.check(c,"INVALID_LIBRARY_PIN",library_path=str(lib))
+            self.check(c,"LIBRARY_PIN_MISMATCH",library_path=str(lib),library_sha256="0"*64)
+            with patch.object(trust.ctypes,"CDLL",side_effect=OSError("not loaded")) as loader:
+                self.check(c,"CRYPTO_UNAVAILABLE",library_path=str(lib),
+                           library_sha256=digest(lib.read_bytes()))
+                loader.assert_called_once_with(str(lib.resolve()))
+        with patch.object(trust,"SodiumVerifier",side_effect=RuntimeError("private exception detail")):
+            out = self.check(c,"UNEXPECTED_FAILURE")
+        self.assertNotIn("private exception detail",json.dumps(out))
+
+    def test_cli_static_hold_boundary(self):
+        c = self.genesis()
+        owner = self.public["owner"]
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp)/"ledger.jsonl"
+            args = ["--ledger",str(f),"--owner-key",owner,"--owner-key-sha256",
+                    digest(bytes.fromhex(owner)),"--current-head-sha256",
+                    digest(b"\n".join(c[0])),"--as-of",NOW]
+            for argv,reason in ((args,"INPUT_UNAVAILABLE"),(["--unknown-sensitive"],"INVALID_CLI_ARGUMENTS")):
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(kc.main(argv),1)
+                out = json.loads(buf.getvalue())
+                self.assertEqual(out["reason"],reason)
+                for flag in (*FLAGS,"ledger_chain_verified"):
+                    self.assertIs(out[flag],False)
+            f.write_bytes(b"\n".join(c[0])+b"\n")
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                self.assertEqual(kc.main(args+["--libsodium-path",str(f)]),1)
+            self.assertEqual(json.loads(buf.getvalue())["reason"],"INVALID_LIBRARY_PIN")
+            with patch.object(kc,"verify",side_effect=RuntimeError("private exception detail")):
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(kc.main(args),1)
+                self.assertEqual(json.loads(buf.getvalue())["reason"],"UNEXPECTED_FAILURE")
+                self.assertNotIn("private exception detail",buf.getvalue())
 
     def test_current_snapshot_works_with_r05_and_revocation_holds(self):
         c = self.full_chain()

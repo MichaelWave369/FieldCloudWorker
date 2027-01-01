@@ -1,5 +1,4 @@
 """R06 bounded offline signed key-ceremony ledger verifier (no authority)."""
-import argparse
 import json
 import os
 from pathlib import Path
@@ -19,6 +18,7 @@ REVIEW_LABEL = "r06-reviewer-proof"
 
 def result(disposition, reason, verified=False, **extra):
     return {
+        **extra,
         "schema": "skillpulse.key-ceremony-verification.v0.1",
         "disposition": disposition,
         "reason": reason,
@@ -28,7 +28,6 @@ def result(disposition, reason, verified=False, **extra):
         "source_verified": False,
         "review_verified": False,
         "check_claims_verified": False,
-        **extra,
     }
 
 
@@ -113,7 +112,8 @@ def transition(previous, current, action, repo, used):
     return fresh
 
 
-def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of):
+def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of, *,
+           library_path=None, library_sha256=None):
     try:
         now = p.instant(as_of)
         p.need(p.matches(owner_key, trust.KEY) and p.matches(owner_key_sha256, p.HEX64) and
@@ -121,7 +121,7 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of):
         p.need(p.sha(bytes.fromhex(owner_key)) == owner_key_sha256, "OWNER_KEY_PIN_MISMATCH")
         chain = blocks(raw)
         p.need(p.sha(b"\n".join(chain[-1])) == current_head_sha256, "HEAD_PIN_MISMATCH")
-        crypto = trust.SodiumVerifier()
+        crypto = trust.SodiumVerifier(library_path, library_sha256)
         p.need(crypto.valid_point(bytes.fromhex(owner_key)), "INVALID_PUBLIC_KEY")
         previous, used = {}, {owner_key}
         previous_hash, previous_time = ZERO, None
@@ -158,21 +158,28 @@ def verify(raw, owner_key, owner_key_sha256, current_head_sha256, as_of):
                       snapshot_id=snap["snapshot_id"], owner_key_sha256=owner_key_sha256,
                       active_count=sum(x["state"] == trust.ACTIVE for x in previous.values()),
                       revoked_count=sum(x["state"] == "REVOKED" for x in previous.values()),
-                      evaluated_as_of=as_of)
+                      evaluated_as_of=as_of, backend_version=crypto.version)
     except p.InvalidEvidence as exc:
         return result("HOLD", str(exc))
+    except Exception:
+        return result("HOLD", "UNEXPECTED_FAILURE")
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = trust.HoldArgumentParser(description=__doc__)
     for option in ("ledger", "owner-key", "owner-key-sha256", "current-head-sha256", "as-of"):
         cli.add_argument("--"+option, required=True)
-    args = cli.parse_args(argv)
+    cli.add_argument("--libsodium-path")
+    cli.add_argument("--libsodium-sha256")
     try:
+        args = cli.parse_args(argv)
         output = verify(read_ledger(args.ledger), args.owner_key, args.owner_key_sha256,
-                        args.current_head_sha256, args.as_of)
+                        args.current_head_sha256, args.as_of,
+                        library_path=args.libsodium_path, library_sha256=args.libsodium_sha256)
     except p.InvalidEvidence as exc:
         output = result("HOLD", str(exc))
+    except Exception:
+        output = result("HOLD", "UNEXPECTED_FAILURE")
     print(json.dumps(output, indent=2, sort_keys=True))
     return 0 if output["disposition"] == "REVIEW_ONLY" else 1
 
