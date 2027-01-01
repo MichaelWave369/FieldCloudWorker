@@ -1,4 +1,4 @@
-"""SkillPulse369 R01: fixed, review-only projections; no hosted agent runtime."""
+"""SkillPulse369 R02: fixed, review-only projections; no hosted agent runtime."""
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 import re
 import stat
+import ssl
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from phi_mission import canonical, mission_from_status, strict_json
@@ -25,9 +28,12 @@ BASELINE = {
 }
 REGISTRY = (
     ("drift-compass-lite", "0.1", "fixed_baseline_byte_comparison"),
-    ("github-relay-watch", "0.1", "observation_run_correlation"),
+    ("github-relay-watch", "0.2", "observation_run_correlation"),
     ("continuity-ark-sentinel", "0.1", "bounded_receipt_consistency"),
 )
+MAX_PUBLIC_GET_ATTEMPTS = 2
+RETRY_DELAY_SECONDS = 1
+MAX_RESPONSE_BYTES = 100000
 MAX_AGE = timedelta(hours=8)
 FUTURE_TOLERANCE = timedelta(minutes=5)
 RUN_ID = re.compile(r"[1-9][0-9]{0,18}")
@@ -153,64 +159,194 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# Only fixed diagnostic codes and numeric HTTP status may reach public receipts.
+# No response bodies, header values, exception messages, URLs or tracebacks.
+TRANSPORT_CODES = frozenset({
+    "RATE_LIMITED", "HTTP_FORBIDDEN", "HTTP_UNAUTHORIZED", "HTTP_NOT_FOUND",
+    "HTTP_REDIRECT_REFUSED", "HTTP_TRANSIENT", "HTTP_RETRY_DEFERRED", "HTTP_CLIENT_ERROR",
+    "HTTP_UNEXPECTED_STATUS", "TIMEOUT", "NETWORK_UNAVAILABLE",
+    "TLS_OR_NETWORK_POLICY", "RESPONSE_CONTENT_TYPE", "RESPONSE_ENCODING",
+    "RESPONSE_EMPTY", "RESPONSE_TOO_LARGE", "RESPONSE_INVALID_JSON",
+    "TRANSPORT_UNAVAILABLE",
+})
+TRANSIENT_CODES = frozenset({"HTTP_TRANSIENT", "TIMEOUT", "NETWORK_UNAVAILABLE"})
+
+
+class AcquisitionError(Exception):
+    def __init__(self, code, http_status=None):
+        if code not in TRANSPORT_CODES:
+            code = "TRANSPORT_UNAVAILABLE"
+        self.code = code
+        self.http_status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
+        super().__init__(code)
+
+    def public(self):
+        out = {"code": self.code}
+        if self.http_status is not None:
+            out["http_status"] = self.http_status
+        return out
+
+    @property
+    def retryable(self):
+        return self.code in TRANSIENT_CODES
+
+
+def http_error(code, headers):
+    # Rate-limit signals are interpreted locally; never copy header values.
+    if code == 429 or (code == 403 and headers is not None and
+                       (headers.get("X-RateLimit-Remaining") == "0"
+                        or headers.get("Retry-After") is not None)):
+        reason = "RATE_LIMITED"
+    elif code == 403:
+        reason = "HTTP_FORBIDDEN"
+    elif code == 401:
+        reason = "HTTP_UNAUTHORIZED"
+    elif code == 404:
+        reason = "HTTP_NOT_FOUND"
+    elif type(code) is int and 300 <= code < 400:
+        reason = "HTTP_REDIRECT_REFUSED"
+    elif code in (408, 500, 502, 503, 504):
+        reason = ("HTTP_RETRY_DEFERRED" if headers is not None
+                  and headers.get("Retry-After") is not None else "HTTP_TRANSIENT")
+    elif type(code) is int and 400 <= code < 500:
+        reason = "HTTP_CLIENT_ERROR"
+    else:
+        reason = "HTTP_UNEXPECTED_STATUS"
+    return AcquisitionError(reason, code)
+
+
+def transport_error(error):
+    # Do not infer retryability from upstream strings or exception messages.
+    if isinstance(error, AcquisitionError):
+        return error
+    if isinstance(error, HTTPError):
+        return http_error(error.code, error.headers)
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, TimeoutError):
+        return AcquisitionError("TIMEOUT")
+    if isinstance(cause, (ssl.SSLError, PermissionError)):
+        return AcquisitionError("TLS_OR_NETWORK_POLICY")
+    if isinstance(cause, (OSError, HTTPException)):
+        return AcquisitionError("NETWORK_UNAVAILABLE")
+    return AcquisitionError("TRANSPORT_UNAVAILABLE")
+
+
 def get_run(run_id):
-    """One public unauthenticated GET; no user-provided URLs or redirects."""
+    """One attempt at a public unauthenticated GET; no user URLs or redirects."""
     require(type(run_id) is str and RUN_ID.fullmatch(run_id))
     url = "https://api.github.com/repos/" + REPO + "/actions/runs/" + run_id
     req = Request(url, method="GET", headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "SkillPulse369/0.1"})
-    with build_opener(NoRedirect()).open(req, timeout=10) as response:
-        require(response.status == 200 and response.headers.get_content_type() == "application/json")
-        raw = response.read(100001)
-    require(0 < len(raw) <= 100000)
-    return strict_json(raw)
+        "Accept": "application/vnd.github+json", "Accept-Encoding": "identity",
+        "User-Agent": "SkillPulse369/0.2"})
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=10) as response:
+            if response.status != 200:
+                raise http_error(response.status, response.headers)
+            if response.headers.get_content_type() not in {"application/json", "application/vnd.github+json"}:
+                raise AcquisitionError("RESPONSE_CONTENT_TYPE", 200)
+            encoding = response.headers.get("Content-Encoding", "identity")
+            if encoding.lower() != "identity":
+                raise AcquisitionError("RESPONSE_ENCODING", 200)
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+    except HTTPError as exc:
+        # An HTTPError may wrap an open response. Do not read its body.
+        try:
+            error = transport_error(exc)
+        finally:
+            exc.close()
+        raise error from None
+    except (OSError, HTTPException) as exc:
+        raise transport_error(exc) from None
+    if not raw:
+        raise AcquisitionError("RESPONSE_EMPTY", 200)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise AcquisitionError("RESPONSE_TOO_LARGE", 200)
+    try:
+        return strict_json(raw)
+    except (ValueError, RecursionError, OverflowError):
+        raise AcquisitionError("RESPONSE_INVALID_JSON", 200) from None
 
 
-def relay(status, observed, now, live, get):
+def correlation_failure(run, status, observed, now):
+    """Return a fixed field-level refusal code, never an upstream field value."""
+    if type(run) is not dict:
+        return "RUN_METADATA_SHAPE"
+    repository, head_repository = run.get("repository"), run.get("head_repository")
+    sha = run.get("head_sha")
+    checks = (
+        (type(run.get("id")) is int and str(run["id"]) == status["run_id"], "RUN_ID_MISMATCH"),
+        (type(repository) is dict and repository.get("full_name") == REPO, "RUN_REPOSITORY_MISMATCH"),
+        (type(head_repository) is dict and head_repository.get("full_name") == REPO, "RUN_HEAD_REPOSITORY_MISMATCH"),
+        (run.get("head_branch") == "main", "RUN_BRANCH_MISMATCH"),
+        (run.get("event") == status["trigger"], "RUN_EVENT_MISMATCH"),
+        (run.get("name") == "FieldCloudWorker Observation Pilot", "RUN_NAME_MISMATCH"),
+        (run.get("path") == ".github/workflows/worker.yml", "RUN_PATH_MISMATCH"),
+        (run.get("html_url") == status["run_url"], "RUN_URL_MISMATCH"),
+        (type(sha) is str and re.fullmatch(r"[0-9a-f]{40}", sha)
+         and sha.startswith(status["sha"]), "RUN_SHA_MISMATCH"),
+        (run.get("status") == "completed", "RUN_NOT_COMPLETED"),
+        (run.get("conclusion") in ("success", "failure", "cancelled", "timed_out",
+                                  "action_required", "neutral", "skipped", "stale"),
+         "RUN_CONCLUSION_UNSUPPORTED"),
+    )
+    for ok, code in checks:
+        if not ok:
+            return code
+    try:
+        created, updated = timestamp(run.get("created_at")), timestamp(run.get("updated_at"))
+        if not (created <= updated and created - FUTURE_TOLERANCE <= observed
+                <= updated + FUTURE_TOLERANCE and updated <= now + FUTURE_TOLERANCE):
+            return "RUN_TIME_MISMATCH"
+    except (ValueError, OverflowError, TypeError):
+        return "RUN_TIME_MISMATCH"
+    return None
+
+
+def relay(status, observed, now, live, get, pause):
     report = {"disposition": "UNCONFIRMED", "run_metadata_correlated": False,
               "run_id": status["run_id"], "observed_at": status["run_at"],
               "freshness": "FUTURE" if observed > now + FUTURE_TOLERANCE else
               "STALE" if now - observed > MAX_AGE else "WITHIN_WINDOW",
-              "observed_outcome": status["overall"],
+              "observed_outcome": status["overall"], "acquisition_attempts": [],
               "pr_reviews_inspected": False, "merge_ready": False}
     if report["freshness"] != "WITHIN_WINDOW" or status["overall"] != "ok":
         report["disposition"] = "HOLD"
     if not live:
         return report, 0
-    try:
-        run = get(status["run_id"])
-        require(type(run) is dict and type(run["id"]) is int
-                and str(run["id"]) == status["run_id"]
-                and run["repository"]["full_name"] == REPO
-                and run["head_repository"]["full_name"] == REPO
-                and run["head_branch"] == "main"
-                and run["event"] == status["trigger"]
-                and run["name"] == "FieldCloudWorker Observation Pilot"
-                and run["path"] == ".github/workflows/worker.yml"
-                and run["html_url"] == status["run_url"]
-                and type(run["head_sha"]) is str
-                and re.fullmatch(r"[0-9a-f]{40}", run["head_sha"])
-                and run["head_sha"].startswith(status["sha"])
-                and run["status"] == "completed"
-                and run["conclusion"] in {"success", "failure", "cancelled", "timed_out",
-                                           "action_required", "neutral", "skipped", "stale"}
-                and timestamp(run["created_at"]) <= timestamp(run["updated_at"])
-                and timestamp(run["created_at"]) - FUTURE_TOLERANCE <= observed
-                <= timestamp(run["updated_at"]) + FUTURE_TOLERANCE
-                and timestamp(run["updated_at"]) <= now + FUTURE_TOLERANCE)
+    for attempt in range(1, MAX_PUBLIC_GET_ATTEMPTS + 1):
+        try:
+            run = get(status["run_id"])
+        except (AcquisitionError, OSError, HTTPException, ValueError, KeyError, TypeError,
+                AttributeError, OverflowError, RecursionError) as exc:
+            error = transport_error(exc)
+            report["acquisition_attempts"].append(error.public())
+            if error.retryable and attempt < MAX_PUBLIC_GET_ATTEMPTS:
+                pause(RETRY_DELAY_SECONDS)
+                continue
+            report["disposition"] = "HOLD"
+            report["reason"] = error.code
+            return report, attempt
+        report["acquisition_attempts"].append({"code": "RESPONSE_RECEIVED"})
+        failure = correlation_failure(run, status, observed, now)
+        if failure is not None:
+            report["disposition"] = "HOLD"
+            report["reason"] = failure
+            return report, attempt
         report["run_metadata_correlated"] = True
         report["run_conclusion"] = run["conclusion"]
         report["disposition"] = (
             "CORRELATED_REVIEW_ONLY" if report["freshness"] == "WITHIN_WINDOW"
             and status["overall"] == "ok" and run["conclusion"] == "success" else "HOLD")
-    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
-        # Never publish raw upstream content/errors or treat unavailable as pass.
-        report["disposition"] = "HOLD"
-        report["reason"] = "RUN_METADATA_UNAVAILABLE_OR_MISMATCH"
-    return report, 1
+        if report["freshness"] != "WITHIN_WINDOW":
+            report["reason"] = "OBSERVATION_" + report["freshness"]
+        elif status["overall"] != "ok":
+            report["reason"] = "OBSERVATION_REPORTED_ERROR"
+        elif run["conclusion"] != "success":
+            report["reason"] = "RUN_CONCLUSION_NOT_SUCCESS"
+        return report, attempt
+    raise AssertionError("fixed acquisition loop exhausted")
 
-
-def review(root=ROOT, now=None, live=False, get=get_run):
+def review(root=ROOT, now=None, live=False, get=get_run, pause=sleep):
     now = now or datetime.now(timezone.utc)
     require(now.tzinfo is not None)
     results = [drift(root)]
@@ -222,21 +358,22 @@ def review(root=ROOT, now=None, live=False, get=get_run):
                "independent_attestation_verified": False}
         watch = {"disposition": "HOLD", "reason": "SNAPSHOT_INVALID_OR_UNAVAILABLE",
                  "run_metadata_correlated": False, "merge_ready": False,
-                 "pr_reviews_inspected": False}
+                 "pr_reviews_inspected": False, "acquisition_attempts": []}
     else:
         baseline_matches = results[0]["disposition"] == "BASELINE_BYTES_MATCH"
-        watch, attempts = relay(status, observed, now, live and baseline_matches, get)
+        watch, attempts = relay(status, observed, now, live and baseline_matches, get, pause)
         if not baseline_matches:
             watch["disposition"] = "HOLD"
             watch["reason"] = "BASELINE_NOT_MATCHED"
     results += [watch, ark]
     return {
-        "schema": "skillpulse.review.v0.1",
+        "schema": "skillpulse.review.v0.2",
         "execution_class": "FIXED_DETERMINISTIC_SKILL_PROJECTIONS",
         "source_repository": REPO,
         "reviewed_at": now.isoformat(timespec="seconds"),
         "live_correlation_requested": live,
         "public_get_attempts": attempts,
+        "public_get_budget": MAX_PUBLIC_GET_ATTEMPTS if live else 0,
         "authority_granted": False, "repository_write_permitted": False,
         "model_inference_executed": False, "memory_admitted": False,
         "overall": "REVIEW_ONLY" if [r["disposition"] for r in results] ==
@@ -251,7 +388,7 @@ def review(root=ROOT, now=None, live=False, get=get_run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live-run-correlation", action="store_true",
-                        help="Explicitly permit one public GitHub GET")
+                        help="Permit one fixed public GitHub GET and at most one transient retry")
     args = parser.parse_args()
     print(json.dumps(review(live=args.live_run_correlation), indent=2, allow_nan=False))
     # Exit 0 means a review record was emitted, not that every observation passed.

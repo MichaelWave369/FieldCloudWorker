@@ -1,4 +1,4 @@
-# Operation SkillPulse369 — R01 candidate
+# Operation SkillPulse369 — R02 diagnostic candidate
 
 A narrow, fixed, review-only worker for portable Parallax-inspired checks.
 This is **not** a general skill interpreter, full implementation of the
@@ -10,7 +10,7 @@ agent instruction channel. No private skill text or credentials are included.
 | Projection | Fixed scope | Evidence boundary |
 | --- | --- | --- |
 | Drift Compass Lite | Compare seven original worker/manifest files against SHA-256 pins from commit `7c19cbd4ee35c6f29322658e24906fbc77af59a4` | Byte equality, not semantic alignment or a whole-project audit |
-| GitHub Relay Watch | Inspect the current cloud observation receipt, freshness and optionally one matching Actions run | No PR review, merge-readiness or independent attestation claim |
+| GitHub Relay Watch | Inspect the current cloud observation receipt, freshness and optionally one matching Actions run with bounded acquisition diagnostics | No PR review, merge-readiness or independent attestation claim |
 | Continuity Ark Sentinel | Strictly inspect status/history/Scout sidecar consistency, bounded history and byte digests | Not a repository backup or long-term archive |
 
 The seed pins are a candidate preservation baseline based on that repository
@@ -23,7 +23,7 @@ Re-baselining requires a separate reviewed change, not an automatic update.
 ```sh
 # Offline, only fixed public files in this checkout; never sends a request:
 python worker/skillpulse.py
-# Explicit opt-in: at most one unauthenticated GET to the fixed GitHub run endpoint:
+# Explicit opt-in: one unauthenticated GET, at most one transient retry:
 python worker/skillpulse.py --live-run-correlation
 python -m unittest discover -s tests -v
 ```
@@ -50,12 +50,48 @@ uses an untrusted source timestamp with five-minute future tolerance.
 An Actions run correlation is not a signature or proof of measurement truth.
 Inputs are never executed as commands; malformed/oversized data is refused.
 The report includes only fixed fields, run identity, outcome, freshness,
-byte digests and static path names; no source payloads or exception strings.
+byte digests, static path names, allowlisted diagnostic codes and optional
+numeric HTTP status; no source payloads or exception strings.
+
+## R02 diagnostic contract
+
+First Flight (R01 run [53122727344](https://github.com/MichaelWave369/FieldCloudWorker/actions/runs/53122727344))
+actually returned HOLD on the live GET while the baseline and snapshot matched.
+The captured source run metadata later correlated when supplied separately
+through the GitHub connector to an offline replay. This narrowed the unknown
+cause to the acquisition/validation path; it did not establish whether a rate
+limit, transport failure or response mismatch occurred.
+
+R02 emits the versioned `skillpulse.review.v0.2` artifact; R01 receipts remain
+historical v0.1 records. The original FieldDeck status/history and PhiBot
+mission schemas remain unchanged. The Relay Watch projection is v0.2.
+The report declares the maximum public GET budget and actual attempt count.
+Each acquisition attempt records a closed diagnostic code and optionally
+a bounded numeric HTTP status. Successful acquisition and successful identity
+correlation are distinct. Field-level correlation failure codes name only
+the failing criterion, never the actual upstream value.
+
+- A maximum of two attempts to the **same fixed** unauthenticated GitHub run
+  URL, with one fixed one-second pause on a transient timeout, network failure,
+  408, 500, 502, 503 or 504 only. Each attempt retains the ten-second socket
+  timeout and 100,000-byte response cap; the workflow has the existing
+  five-minute outer deadline. No retry of rate limits, upstream Retry-After
+  signals, redirects, permission or TLS refusal, malformed response, or
+  identity mismatch. No credentials, alternate host, proxy workaround or
+  bypass of rate limits. A 403 without a rate-limit signal remains forbidden.
+- Accept JSON or GitHub vendor JSON; request identity encoding and refuse
+  other encodings. Reject empty, oversized, malformed or duplicate-key JSON.
+- Exhausted or non-retryable acquisition failures remain HOLD. A received
+  response can still be HOLD if metadata correlation, freshness or outcome
+  fails. No green result is synthesized from an earlier report.
+
+This changes the manual advisory artifact only. Its diagnostics are not
+proof of remote cause or identity and do not confer authority.
 
 ## Qualification / next steps
 
-- Review the candidate PR and test result on the exact head.
-- Merge only with separate owner authorization. Manually dispatch once after
+- Review the R02 candidate PR and test result on the exact head.
+- Merge only with the owner-approved GMED gate. Manually dispatch once after
   merge and inspect the real artifact (including HOLD if evidence is stale).
 - Do not schedule, widen target repositories or add skill/inference providers
   until independent review of that pilot. Preserve the original consumer schemas.
