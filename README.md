@@ -79,3 +79,11 @@ or public receipt contracts. A skill result is evidence, never authority.
 R02 adds bounded public acquisition diagnostics and at most one transient retry.
 See the [versioned diagnostic contract](skillpulse/README.md#r02-diagnostic-contract).
 The manual workflow remains unscheduled and credential-free.
+
+## SkillPulse369 R03 — Fleet Observatory
+
+The [Fleet Observatory](https://michaelwave369.github.io/FieldCloudWorker/skillpulse/)
+reads the existing public receipts without adding a new workflow or schedule.
+See [R03 contract](skillpulse/README.md#r03-fleet-observatory) for observation
+intervals, two preserved real skill review artifacts, and a candidate-only
+five-repository registry. The archive remains historical, not a live skill result.

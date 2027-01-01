@@ -1,0 +1,22 @@
+{
+  "schema": "skillpulse.archive.v0.1",
+  "source_repository": "MichaelWave369/FieldCloudWorker",
+  "entries": [
+    {
+      "run_id": "53122727344",
+      "artifact_id": "18394308475",
+      "workflow_head_sha": "119bbbb67ee45c921617e2755abffed163ba6c40",
+      "artifact_sha256": "4109ee1cb545c0dbcfdf1272afde3758413d1bf95a09ece7dd9b991eafb9d164",
+      "report_sha256": "075ab2e5659d510cc4b15168bea9180d8b710bdf98de7283bd19e90f2c86be99",
+      "file": "run-53122727344.json"
+    },
+    {
+      "run_id": "53177544099",
+      "artifact_id": "18415743750",
+      "workflow_head_sha": "c89e57b1c977610ecda5a053f47ce1b69209f467",
+      "artifact_sha256": "3752f7b4062c97b03166521ca450af599adceb428fc7d074a8aa2a4954f94d29",
+      "report_sha256": "f9f1ae4c0cc4ebafe1beb322f0b1473352e7deb40c32477a87c7e6a74e17f01f",
+      "file": "run-53177544099.json"
+    }
+  ]
+}

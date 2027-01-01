@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SkillPulse369 | Fleet Observatory</title>
+<style>
+:root{color-scheme:dark;--bg:#071218;--panel:#10252b;--line:#2f545d;--text:#e8f7f3;--muted:#a4bbc0;--mint:#55e6c5;--amber:#f5a76c}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 83% 0%,#19434b,var(--bg) 55%);font:15px/1.55 system-ui,sans-serif;color:var(--text)}main{max-width:1160px;margin:auto;padding:32px 24px 52px}a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,button:focus-visible{outline:2px solid var(--mint);outline-offset:3px}nav{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:13px}.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--mint);margin:32px 0 5px}header{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap}h1{font-size:clamp(30px,5vw,51px);letter-spacing:-.045em;line-height:1.1;margin:0}h2{font-size:21px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:17px;margin:0}.muted,p{color:var(--muted)}p{margin:8px 0}.summary{margin-bottom:18px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric,.panel,.archive-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}.metric-label,.small{font-size:12px;color:var(--muted)}.metric-value{font-size:clamp(22px,3vw,32px);font-weight:700;letter-spacing:-.04em;line-height:1.2;margin:7px 0;font-variant-numeric:tabular-nums}.fine{color:var(--mint)}.warn{color:var(--amber)}.pill{border:1px solid var(--line);padding:4px 10px;border-radius:999px;font-size:12px;white-space:nowrap}.pill.fine{border-color:#327d6a}.pill.warn{border-color:#8c5942}.neutral{color:var(--muted)}.obs-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:16px 0 0;font-size:13px;color:var(--muted)}.section{margin-top:24px}.gap-row{display:grid;grid-template-columns:105px minmax(0,1fr) 68px;gap:12px;align-items:center;margin:9px 0;font-size:12px}.gap-time,.gap-value{color:var(--muted);font-variant-numeric:tabular-nums}.gap-value{text-align:right}.gap-track{height:10px;border-radius:6px;background:#203b43;position:relative;overflow:hidden}.gap-fill{height:100%;background:#55bda9;border-radius:6px}.gap-fill.late{background:var(--amber)}.gap-marker{position:absolute;top:0;bottom:0;width:2px;background:#f1f7f6}.gap-note{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;color:var(--muted);font-size:12px}.cols{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;align-items:start}.archives{display:grid;gap:12px}.archive-card{padding:15px;background:#0c2026}.archive-head,.skill-line,.fleet-row{display:flex;justify-content:space-between;align-items:center;gap:10px}.archive-head{flex-wrap:wrap}.skill-line{padding:8px 0;border-top:1px solid #25424a;font-size:13px}.skill-line span:last-child{text-align:right}.archive-links{display:flex;gap:16px;flex-wrap:wrap;font-size:13px}.fleet-row{border-top:1px solid #25424a;padding:12px 0}.fleet-row:first-child{border:0}.fleet-row div{min-width:0}.fleet-row a{overflow-wrap:anywhere}.footer{margin-top:24px;font-size:12px;color:var(--muted)}button{border:1px solid var(--line);background:#15353d;border-radius:9px;color:var(--text);padding:9px 14px;font:inherit;cursor:pointer}button:hover{border-color:var(--mint)}@media(max-width:770px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.cols{grid-template-columns:1fr}}@media(max-width:420px){main{padding:20px 12px 36px}.metric,.panel{padding:12px}.gap-row{grid-template-columns:82px minmax(0,1fr) 58px;gap:6px}.metric-value{font-size:23px}.skill-line{align-items:flex-start}.pill{font-size:11px}}
+</style>
+</head>
+<body><main>
+<nav><a href="../">← FieldCloudWorker</a><a href="https://github.com/MichaelWave369/FieldCloudWorker">Repository</a></nav>
+<div class="eyebrow">PHI369 Labs / Cloud observability</div>
+<header><div><h1>SkillPulse369</h1><p class="summary">Fleet Observatory · Public evidence, manual review only.</p></div><button id="refresh" type="button">Refresh observation</button></header>
+<section class="metrics" aria-label="Observation statistics">
+<article class="metric"><div class="metric-label">Freshness</div><div id="freshness" class="metric-value">—</div><div id="fresh-note" class="small">Checking receipt age…</div></article>
+<article class="metric"><div class="metric-label">Latest receipt age</div><div id="age" class="metric-value">—</div><div class="small">Relative to browser clock</div></article>
+<article class="metric"><div class="metric-label">Mean receipt interval</div><div id="mean" class="metric-value">—</div><div class="small">Target schedule: 6h</div></article>
+<article class="metric"><div class="metric-label">Intervals exceeding 8h</div><div id="long" class="metric-value">—</div><div class="small">Across bounded history</div></article>
+</section>
+<div id="observation-meta" class="obs-meta" role="status">Awaiting public observation receipt.</div>
+<section class="section panel" aria-labelledby="gaps">
+<h2 id="gaps">Recent receipt intervals</h2>
+<p class="small">Latest 15 gaps, all triggers. These are observed arrival intervals, not a measurement of scheduler uptime or missed jobs.</p>
+<div id="gap-chart" aria-label="Receipt interval chart">Loading history…</div>
+<div class="gap-note"><span>Amber = over 8h · white mark = 8h</span><span>Longest retained interval: <strong id="max-gap">—</strong></span></div>
+</section>
+<div class="section cols">
+<section class="panel" aria-labelledby="archive-heading"><h2 id="archive-heading">Skill review archive</h2><p class="small">Reviewed imports of actual run artifacts. Hash matching checks bytes against the archive index, not publisher identity or current health.</p><div id="archives" class="archives" role="status">Loading archived receipts…</div></section>
+<section class="panel" aria-labelledby="fleet-heading"><h2 id="fleet-heading">Fleet registry</h2><p class="small">Only FieldCloudWorker has local observations. Candidates are not monitored, enrolled or authorized.</p><div id="fleet" role="status">Loading registry…</div></section>
+</div>
+<footer class="footer">No model inference, credential access, repository writes, remote dispatch or authority grants. Archive entries require an explicit reviewed import. <a href="https://github.com/MichaelWave369/FieldCloudWorker/actions/workflows/skillpulse.yml">Manual workflow (GitHub)</a></footer>
+</main><script type="module" src="./observatory.mjs"></script></body>
+</html>
