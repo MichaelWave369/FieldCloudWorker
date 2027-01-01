@@ -1,0 +1,10 @@
+{
+  "schema": "skillpulse.fleet-review-pin.v0.1",
+  "repository": "MichaelWave369/FieldDeck",
+  "source_commit": "1111111111111111111111111111111111111111",
+  "offer_sha256": "55eda17d5ecd3c3176d71134a32430e1862ca97f8b611608414bd5daf82f60ae",
+  "receipt_sha256": "b1fa7a1898e719a1021a5c37a88e45474b8cdef04b57df777cfc0ee9934f77e0",
+  "reviewed_at": "2027-01-01T01:10:00Z",
+  "review_pr_number": "9999999999",
+  "decision": "REVIEW_ONLY"
+}
