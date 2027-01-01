@@ -5,6 +5,7 @@ import ctypes.util
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,10 +35,65 @@ def digest(b):
     return hashlib.sha256(b).hexdigest()
 
 
-@unittest.skipUnless(EXE and SODIUM, "OpenSSL test signer and libsodium runtime required; R05 crypto proof skipped")
+def pr_crypto_required(env):
+    return env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_EVENT_NAME") == "pull_request"
+
+
+class CryptoGateTests(unittest.TestCase):
+    def test_pr_requires_crypto_dependencies(self):
+        if pr_crypto_required(os.environ):
+            self.assertTrue(EXE, "PR crypto proof requires OpenSSL")
+            self.assertTrue(SODIUM, "PR crypto proof requires libsodium")
+            print("R05_CRYPTO_PROOF: required on PR; libsodium " + trust.SodiumVerifier().version,
+                  flush=True)
+
+    def test_pr_crypto_policy_scope(self):
+        self.assertTrue(pr_crypto_required({"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request"}))
+        for event in ("schedule", "push", "workflow_dispatch", "pull_request_target"):
+            self.assertFalse(pr_crypto_required({"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": event}))
+        self.assertFalse(pr_crypto_required({"GITHUB_EVENT_NAME": "pull_request"}))
+
+    def test_result_authority_fields_cannot_be_overridden(self):
+        out = trust.result("HOLD", "TEST", **dict.fromkeys((*FLAGS, "signature_chain_verified"), True),
+                           schema="attacker")
+        self.assertEqual(out["schema"], "skillpulse.fleet-trust-verification.v0.1")
+        for flag in (*FLAGS, "signature_chain_verified"):
+            self.assertIs(out[flag], False)
+
+    def test_version_gate(self):
+        for raw in (b"1.0.17", b"1.0.18-dev", b"garbage", None):
+            with self.subTest(raw=raw), self.assertRaisesRegex(preflight.InvalidEvidence, "CRYPTO_VERSION_UNSUPPORTED"):
+                trust.sodium_version(raw)
+        self.assertEqual(trust.sodium_version(b"1.0.18"), "1.0.18")
+        self.assertEqual(trust.sodium_version(b"1.0.21"), "1.0.21")
+
+    def test_explicit_library_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixture-lib"
+            path.write_bytes(b"not a native library")
+            pin = digest(path.read_bytes())
+            for invalid_path, invalid_pin, reason in (
+                (None, pin, "INVALID_LIBRARY_PIN"), (str(path), None, "INVALID_LIBRARY_PIN"),
+                ("relative", pin, "INVALID_LIBRARY_PIN"), (str(path), "0"*64, "LIBRARY_PIN_MISMATCH"),
+                (str(path.parent), pin, "INVALID_LIBRARY_PIN"),
+                (str(path.parent / "absent"), pin, "INVALID_LIBRARY_PIN"),
+            ):
+                with self.subTest(path=invalid_path), patch.object(trust.ctypes, "CDLL") as loader:
+                    with self.assertRaisesRegex(preflight.InvalidEvidence, reason):
+                        trust.SodiumVerifier(invalid_path, invalid_pin)
+                    loader.assert_not_called()
+            with patch.object(trust.ctypes, "CDLL", side_effect=OSError("fixture only")) as loader:
+                with self.assertRaisesRegex(preflight.InvalidEvidence, "CRYPTO_UNAVAILABLE"):
+                    trust.SodiumVerifier(str(path), pin)
+                loader.assert_called_once_with(str(path.resolve()))
+
+
+@unittest.skipUnless((EXE and SODIUM) or pr_crypto_required(os.environ), "OpenSSL test signer and libsodium runtime required; R05 crypto proof skipped")
 class TrustTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not (EXE and SODIUM):
+            raise RuntimeError("Required PR crypto proof dependencies unavailable")
         cls.workspace = tempfile.TemporaryDirectory(prefix="r05-test-")
         cls.addClassCleanup(cls.workspace.cleanup)
         cls.directory = Path(cls.workspace.name)
@@ -110,6 +166,7 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(out["snapshot_sha256"], digest(b[3]))
         self.assertEqual(out["signatures_sha256"], digest(b[4]))
         self.assertEqual(out["source_commit"], "1"*40)
+        self.assertEqual(out["backend_version"], trust.SodiumVerifier().version)
         self.assertEqual(out, self.check(b, disposition="REVIEW_ONLY"))  # stateless, not replay rejection
 
     def test_each_signature_tamper(self):
@@ -234,6 +291,33 @@ class TrustTests(unittest.TestCase):
         s["offer_signature"] = "01" + "00"*63  # malformed R, no signer
         self.check([*b[:4], encode(s)], reason="SIGNATURE_MISMATCH")
 
+    def test_noncanonical_signature_scalar(self):
+        b = self.bundle()
+        s = json.loads(b[4])
+        raw = bytes.fromhex(s["receipt_signature"])
+        scalar = int.from_bytes(raw[32:], "little")
+        self.assertLess(scalar, trust.GROUP_ORDER)
+        s["receipt_signature"] = (raw[:32] + (scalar + trust.GROUP_ORDER).to_bytes(32, "little")).hex()
+        self.check([*b[:4], encode(s)], reason="SIGNATURE_MISMATCH")
+
+    def test_degenerate_owner_reviewer_and_r(self):
+        b = self.bundle()
+        invalid = (bytes(32), trust.IDENTITY, bytes.fromhex("ec" + "ff"*30 + "7f"))
+        for raw in invalid:
+            with self.subTest(point=raw.hex()):
+                self.check(b, owner=raw.hex(), owner_pin=digest(raw), reason="INVALID_PUBLIC_KEY")
+                self.check(self.bundle({**self.registry, "entries": [
+                    {**self.entry, "review_public_key": raw.hex()}]}), reason="INVALID_PUBLIC_KEY")
+                sigs = json.loads(b[4])
+                sigs["review_pin_signature"] = raw.hex() + sigs["review_pin_signature"][64:]
+                self.check([*b[:4], encode(sigs)], reason="SIGNATURE_MISMATCH")
+
+    def test_unexpected_verifier_failure_is_static_hold(self):
+        b = self.bundle()
+        with patch.object(trust, "SodiumVerifier", side_effect=RuntimeError("do not echo this")):
+            out = self.check(b, reason="UNEXPECTED_FAILURE")
+        self.assertNotIn("do not echo this", json.dumps(out))
+
     def test_cli_output_and_exit(self):
         b = self.bundle()
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,6 +333,23 @@ class TrustTests(unittest.TestCase):
                 status = trust.main(args)
             self.assertEqual(status, 0)
             self.assertEqual(json.loads(buf.getvalue())["reason"], "SIGNATURE_CHAIN_MATCHED")
+            for changed, reason in (
+                (args + ["--libsodium-path", str(Path(tmp) / "missing")], "INVALID_LIBRARY_PIN"),
+                (args + ["--as-of", "invalid"], "R04_PREFLIGHT_INVALID_TIMESTAMP"),
+                (["--unexpected-secret"], "INVALID_CLI_ARGUMENTS"),
+            ):
+                with self.subTest(reason=reason), contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(trust.main(changed), 1)
+                    out = json.loads(buf.getvalue())
+                    self.assertEqual(out["reason"], reason)
+                    for flag in (*FLAGS, "signature_chain_verified"):
+                        self.assertIs(out[flag], False)
+            with patch.object(trust, "verify", side_effect=RuntimeError("do not echo this")):
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    self.assertEqual(trust.main(args), 1)
+                    out = json.loads(buf.getvalue())
+                    self.assertEqual(out["reason"], "UNEXPECTED_FAILURE")
+                    self.assertNotIn("do not echo this", buf.getvalue())
 
 
 if __name__ == "__main__":

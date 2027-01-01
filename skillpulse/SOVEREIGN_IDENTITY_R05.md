@@ -81,14 +81,25 @@ recommended in libsodium's documentation for older releases. It binds
 only fixed library functions with typed buffers and never loads a
 data-supplied library name. All five inputs are bounded; no verifier
 private keys, direct subprocess, shell, network, or persistent writes.
-A missing or incompatible library fails closed. Trusted local OS,
-system library discovery/loader and runtime environment are assumed.
-No new Python package or workflow change; a discoverable libsodium shared
-library with the documented point and detached-signature APIs is a **new
-explicit optional R05 runtime prerequisite**. The original worker never
-invokes it. Tests additionally require OpenSSL with Ed25519 signing support;
-the existing CI suite can skip these tests if a prerequisite is missing;
-a skipped crypto proof must not be treated as release evidence.
+A missing, incompatible or older-than-1.0.18 libsodium fails closed.
+The version floor is an API compatibility check, not a security certification
+or package authenticity check. The subgroup checks remain in place. By
+default the trusted local OS, system library discovery/loader and runtime
+environment are assumed. For a stronger operator-controlled check, pass
+both `--libsodium-path` (absolute path) and `--libsodium-sha256` (trusted
+lowercase SHA-256). The resolved regular library file (maximum 64 MiB) is
+hashed before loading; partial or mismatched pins fail closed. Neither
+option comes from evidence JSON. This is not protection against a hostile
+host, loader environment, transitive dependencies or replacement of the
+library between hashing and loading; use a trusted immutable installation
+and independently obtained digest. No new Python package or workflow change;
+libsodium is an optional R05-only runtime prerequisite. The original worker
+never invokes the verifier. Tests additionally require OpenSSL with Ed25519
+signing support. In GitHub Actions pull-request runs, the unskipped
+dependency gate fails if either tool is missing, and the crypto test class
+cannot skip. The log identifies the actual supported libsodium version
+(`R05_CRYPTO_PROOF`). Other environments may explicitly skip absent
+prerequisites; skipped crypto proof is not release evidence.
 
 References: [libsodium signatures](https://doc.libsodium.org/doc/classical_cryptography/public-key_signatures)
 and [point validation, including older-release subgroup compatibility](https://doc.libsodium.org/doc/classical_cryptography/point-arithmetic).
@@ -97,7 +108,11 @@ and [point validation, including older-release subgroup compatibility](https://d
   independent-pins consistency, R04 preflight and snapshot scope match
   relative to supplied anchors and clock.
 - `HOLD` (exit 1): static reason, no rejected bytes or backend errors
-  echoed. A failure never returns a partially verified chain.
+  echoed. A failure never returns a partially verified chain. Invalid CLI
+  arguments and unexpected Python exceptions get static HOLD receipts.
+  A native crash, termination, or inability to emit stdout may prevent any
+  receipt: consumers must treat absent/malformed output or nonzero exit as
+  HOLD, never use an exit code alone as authorization.
 - All outcomes keep R04 authority/enrollment/source-identity/reviewer-
   identity/check-execution flags false. New flag `signature_chain_verified`
   true only on full verification, not proof of trust-anchor provenance.
@@ -114,7 +129,10 @@ synthetic owner snapshot, and verify the signatures using libsodium. No
 private or public trust anchor is committed. The test suite explicitly
 challenges malformed, small-order and mixed-order points, signatures
 under the wrong key or domain, re-pinned tampering, revocation, expiry,
-and unavailable cryptography. No actual candidate repository participates.
+and unavailable cryptography; audit regressions cover S+L noncanonical
+signature scalars, invalid owner/reviewer/R points, static CLI rejection,
+unexpected exceptions, version/library pins and reserved authority fields.
+No actual candidate repository participates.
 
 ## Requirements / release gates
 

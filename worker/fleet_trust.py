@@ -3,8 +3,12 @@ import argparse
 from datetime import timedelta
 import ctypes
 import ctypes.util
+import hashlib
 import json
+import os
+from pathlib import Path
 import re
+import stat
 
 import fleet_enrollment as preflight
 
@@ -16,10 +20,13 @@ GROUP_ORDER = 2**252 + 27742317777372353535851937790883648493
 IDENTITY = b"\x01" + bytes(31)
 MAX_SNAPSHOT_AGE = timedelta(days=30)
 ACTIVE = "EVIDENCE_KEY_ACTIVE"
+MIN_SODIUM_VERSION = (1, 0, 18)
+MAX_LIBRARY_BYTES = 64 * 1024 * 1024
 
 
 def result(disposition, reason, verified=False, **extra):
     return {
+        **extra,
         "schema": "skillpulse.fleet-trust-verification.v0.1",
         "disposition": disposition,
         "reason": reason,
@@ -29,18 +36,58 @@ def result(disposition, reason, verified=False, **extra):
         "source_verified": False,
         "review_verified": False,
         "check_claims_verified": False,
-        **extra,
     }
+
+
+def pinned_library_path(path, sha256):
+    """Optional local operator pin; not an authentication of the OS loader."""
+    need = preflight.need
+    need(type(path) is str and preflight.matches(sha256, KEY)
+         and Path(path).is_absolute(), "INVALID_LIBRARY_PIN")
+    try:
+        resolved = Path(path).resolve(strict=True)
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(resolved, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            need(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_LIBRARY_BYTES,
+                 "INVALID_LIBRARY_PIN")
+            h = hashlib.sha256()
+            count = 0
+            while chunk := stream.read(1024 * 1024):
+                count += len(chunk)
+                need(count <= MAX_LIBRARY_BYTES, "INVALID_LIBRARY_PIN")
+                h.update(chunk)
+            need(count == info.st_size and h.hexdigest() == sha256, "LIBRARY_PIN_MISMATCH")
+        return str(resolved)
+    except preflight.InvalidEvidence:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        raise preflight.InvalidEvidence("INVALID_LIBRARY_PIN") from None
+
+
+def sodium_version(raw):
+    # Require a stable numerical release with the documented point APIs.
+    preflight.need(type(raw) is bytes and re.fullmatch(rb"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", raw),
+                   "CRYPTO_VERSION_UNSUPPORTED")
+    version = tuple(int(part) for part in raw.split(b"."))
+    preflight.need(version >= MIN_SODIUM_VERSION, "CRYPTO_VERSION_UNSUPPORTED")
+    return raw.decode("ascii")
 
 
 class SodiumVerifier:
     """Fixed-size binding to the installed libsodium C API, not custom crypto."""
 
-    def __init__(self):
+    def __init__(self, library_path=None, library_sha256=None):
         try:
-            path = ctypes.util.find_library("sodium")
+            if library_path is not None or library_sha256 is not None:
+                path = pinned_library_path(library_path, library_sha256)
+            else:
+                path = ctypes.util.find_library("sodium")
             preflight.need(path is not None, "CRYPTO_UNAVAILABLE")
             self.lib = ctypes.CDLL(path)
+            self.lib.sodium_version_string.argtypes = []
+            self.lib.sodium_version_string.restype = ctypes.c_char_p
+            self.version = sodium_version(self.lib.sodium_version_string())
             pointer = ctypes.POINTER(ctypes.c_ubyte)
             signatures = {
                 "sodium_init": [],
@@ -88,7 +135,8 @@ class SodiumVerifier:
 
 
 def verify(offer, receipt, review_pin, snapshot, signatures,
-           owner_key, owner_key_sha256, current_snapshot_sha256, as_of):
+           owner_key, owner_key_sha256, current_snapshot_sha256, as_of, *,
+           library_path=None, library_sha256=None):
     """Verifies possession of keys relative to *caller-supplied* trust anchors.
 
     This does not authenticate the channel used to obtain those anchors.
@@ -144,7 +192,7 @@ def verify(offer, receipt, review_pin, snapshot, signatures,
         for name in ("snapshot_signature", "offer_signature", "receipt_signature", "review_pin_signature"):
             need(preflight.matches(sigs[name], SIG), "INVALID_SIGNATURE_FORMAT")
 
-        crypto = SodiumVerifier()
+        crypto = SodiumVerifier(library_path, library_sha256)
         for key in keys:
             need(crypto.valid_point(bytes.fromhex(key)), "INVALID_PUBLIC_KEY")
         chain = [
@@ -161,25 +209,38 @@ def verify(offer, receipt, review_pin, snapshot, signatures,
                       owner_key_sha256=owner_key_sha256,
                       offer_sha256=prior["offer_sha256"], receipt_sha256=prior["receipt_sha256"],
                       review_pin_sha256=prior["pin_sha256"], signatures_sha256=preflight.sha(signatures),
-                      evaluated_as_of=as_of)
+                      evaluated_as_of=as_of, backend_version=crypto.version)
     except preflight.InvalidEvidence as exc:
         return result("HOLD", str(exc))
+    except Exception:
+        # Unexpected Python failures are not evidence and must not echo data.
+        return result("HOLD", "UNEXPECTED_FAILURE")
+
+
+class HoldArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise preflight.InvalidEvidence("INVALID_CLI_ARGUMENTS")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = HoldArgumentParser(description=__doc__)
     for option in ("offer", "receipt", "review-pin", "snapshot", "signatures",
                    "owner-key", "owner-key-sha256", "current-snapshot-sha256", "as-of"):
         parser.add_argument("--" + option, required=True)
-    args = parser.parse_args(argv)
+    parser.add_argument("--libsodium-path")
+    parser.add_argument("--libsodium-sha256")
     try:
+        args = parser.parse_args(argv)
         files = [preflight.read_bounded(path) for path in (
             args.offer, args.receipt, args.review_pin, args.snapshot, args.signatures
         )]
         output = verify(*files, args.owner_key, args.owner_key_sha256,
-                        args.current_snapshot_sha256, args.as_of)
+                        args.current_snapshot_sha256, args.as_of,
+                        library_path=args.libsodium_path, library_sha256=args.libsodium_sha256)
     except preflight.InvalidEvidence as exc:
         output = result("HOLD", str(exc))
+    except Exception:
+        output = result("HOLD", "UNEXPECTED_FAILURE")
     print(json.dumps(output, indent=2, sort_keys=True))
     return 0 if output["disposition"] == "REVIEW_ONLY" else 1
 
