@@ -1,0 +1,18 @@
+{
+  "schema": "skillpulse.fleet-receipt.v0.1",
+  "repository": "MichaelWave369/FieldDeck",
+  "source_commit": "1111111111111111111111111111111111111111",
+  "offer_sha256": "55eda17d5ecd3c3176d71134a32430e1862ca97f8b611608414bd5daf82f60ae",
+  "observed_at": "2027-01-01T01:00:00Z",
+  "checks": [
+    {
+      "id": "HEARTBEAT",
+      "state": "PASS"
+    },
+    {
+      "id": "CONTRACT_FORMAT",
+      "state": "PASS"
+    }
+  ],
+  "authority": "none"
+}
