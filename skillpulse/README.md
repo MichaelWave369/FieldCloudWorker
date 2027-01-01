@@ -140,3 +140,14 @@ pins; invokes offline Node model tests if Node is available);
 inspection: `python -m http.server 8765 --directory docs`.
 No change to the original observation or manual skill workflow, baseline,
 receipt contracts, or publisher permissions.
+
+### R03 review repair — rerun compatibility
+
+The worker publishes observations, not a unique run-ID set: a GitHub rerun
+can publish a new row under the same run ID. The observatory counts retained
+publications and distinct run IDs separately, including rerun gaps in its
+interval measurements. Chronology, matching latest receipt, duplicate JSON
+keys and malformed timestamps remain fail-closed. Unit tests now construct
+deterministic synthetic status/history fixtures instead of depending on
+mutable production receipt files. The original worker and its CI schedule
+are unchanged.

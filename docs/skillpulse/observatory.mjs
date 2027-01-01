@@ -29,9 +29,11 @@ function number(v, min, max) { return Number.isSafeInteger(v) && v >= min && v <
 function matches(v, re) { return typeof v === "string" && re.exec(v)?.[0] === v; }
 export function instant(value) {
   require(typeof value === "string" && value.length <= 40);
-  const match = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
   require(match && match[0]===value);
-  const [, year, month, day] = match.map(Number);
+  const [, year, month, day, hour, minute, second, offsetHour, offsetMinute] = match.map(Number);
+  require(year >= 1 && hour <= 23 && minute <= 59 && second <= 59 &&
+    (Number.isNaN(offsetHour) || (offsetHour <= 23 && offsetMinute <= 59)));
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   require(month >= 1 && month <= 12 && day >= 1 &&
     day <= [31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month-1]);
@@ -98,14 +100,13 @@ export function observationView(statusText, historyText, now = Date.now()) {
   require(typeof historyText === "string" && new TextEncoder().encode(historyText).length <= 30000);
   const rows = historyText.trim().split("\n");
   require(rows.length >= 1 && rows.length <= MAX_HISTORY);
-  const seen = new Set();
+  // Publications, not distinct workflow runs. GitHub reruns retain run_id.
   const records = rows.map(line => {
     const row = strictJSON(line);
     require(keys(row, ["schema","run_id","run_at","overall","ok_count","error_count"]) &&
       row.schema === "fielddeck.cloud-history.v1" && matches(row.run_id, ID) &&
-      !seen.has(row.run_id) && number(row.ok_count,0,3) && number(row.error_count,0,3) &&
+      number(row.ok_count,0,3) && number(row.error_count,0,3) &&
       row.ok_count + row.error_count === 3 && row.overall === (row.error_count ? "error" : "ok"));
-    seen.add(row.run_id);
     return {...row, at: instant(row.run_at)};
   });
   const last = records.at(-1);
@@ -122,7 +123,7 @@ export function observationView(statusText, historyText, now = Date.now()) {
   return {
     runId: s.run_id, runAt: s.run_at, trigger: s.trigger, outcome: s.overall,
     ageMs: age, freshness, remainingMs: Math.max(0,FRESH_MS-age),
-    count: records.length, okCount: records.filter(r=>r.overall==="ok").length,
+    count: records.length, uniqueRunCount: new Set(records.map(r=>r.run_id)).size, okCount: records.filter(r=>r.overall==="ok").length,
     errorCount: records.filter(r=>r.overall==="error").length,
     meanGapMs: intervals.length ? gapValues.reduce((a,b)=>a+b,0)/intervals.length : null,
     maxGapMs: intervals.length ? Math.max(...gapValues) : null,
@@ -246,7 +247,7 @@ function renderObservation(view) {
   set("max-gap",duration(view.maxGapMs));
   set("fresh-note",view.ageMs<0?"Browser clock appears before receipt time.":view.freshness==="STALE"?"Eight-hour window exceeded.":duration(view.remainingMs)+" remaining in eight-hour window.");
   const meta=document.getElementById("observation-meta");
-  meta.replaceChildren(el("span",utc(view.runAt)+" · "+view.trigger+" · "+view.outcome.toUpperCase()+" · "+view.okCount+"/"+view.count+" healthy receipts"),link("Source run",runURL(view.runId)));
+  meta.replaceChildren(el("span",utc(view.runAt)+" · "+view.trigger+" · "+view.outcome.toUpperCase()+" · "+view.okCount+"/"+view.count+" healthy publications · "+view.uniqueRunCount+" distinct run IDs"),link("Source run",runURL(view.runId)));
   const chart=document.getElementById("gap-chart");
   chart.replaceChildren();
   if(!view.intervals.length){chart.append(el("p","One receipt only; no interval can be calculated.","muted"));return;}
