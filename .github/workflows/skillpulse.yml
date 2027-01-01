@@ -1,0 +1,32 @@
+name: SkillPulse369 Manual Review
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: ${{ github.repository == 'MichaelWave369/FieldCloudWorker' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Review fixed public observations
+        run: python worker/skillpulse.py --live-run-correlation > skillpulse-review.json
+      - name: Upload bounded advisory report
+        uses: actions/upload-artifact@v4
+        with:
+          name: skillpulse-review
+          path: skillpulse-review.json
+          if-no-files-found: error
+          retention-days: 3
