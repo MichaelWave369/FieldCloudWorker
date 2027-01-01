@@ -99,3 +99,44 @@ proof of remote cause or identity and do not confer authority.
   release security or all project contents. The next project should address
   independently pinned skill manifests, PR evidence and bounded target registry
   before any fleet rollout.
+
+## R03 Fleet Observatory
+
+The static `docs/skillpulse/` page links from the existing dashboard.
+It uses same-origin, bounded GETs of the existing public status/history,
+the archive index and exact historical report files, and a fixed registry.
+No credentialed requests or repository writes. Refresh requests new source
+receipts; a one-minute local timer updates age without network polling.
+Freshness uses the browser clock and an eight-hour display threshold, warning
+during the final hour and flagging future-dated receipts as clock skew.
+The six-hour cron is context only. History mixes scheduled, manual and
+push-triggered publications; measured receipt intervals are not scheduler
+latency, uptime or missed-job counts. The source window contains up to 30
+receipt summaries. No new schedule is enabled.
+
+Archive custody: two actual SkillPulse manual-run artifacts were retrieved
+through the GitHub connector, their ZIP SHA-256 values checked against GitHub
+artifact metadata, and the single JSON member preserved **byte-for-byte**.
+The index pins run ID, artifact ID, workflow head SHA, ZIP digest and report
+digest. Original ZIPs remain in GitHub Actions subject to artifact retention;
+only the exact JSON member and these public provenance fields are retained in
+this repository. The browser recomputes the report SHA-256 using Web Crypto
+and checks a bounded, non-authority display projection. A matching hash is
+not a signature, independent measurement attestation, or new skill review.
+Only reviewed imports may extend this archive; no automatic publication.
+
+Seed imports:
+- [R01 First Flight](https://github.com/MichaelWave369/FieldCloudWorker/actions/runs/53122727344): HOLD.
+- [R02 Second Flight](https://github.com/MichaelWave369/FieldCloudWorker/actions/runs/53177544099): REVIEW_ONLY.
+
+Registry: FieldCloudWorker uses local public receipts. FieldDeck, FieldAccord,
+PhiBot and SuperPhiVessel are explicitly candidate-only; no fleet network fetch,
+runtime enrollment, access grant or cross-repository action. Registry expansion
+and scheduled skill execution require separate reviewed authorization.
+
+Validation: `python -m unittest discover -s tests -v` (includes exact archive
+pins; invokes offline Node model tests if Node is available);
+`node --test tests/test_observatory.mjs`. Run a static server for local UI
+inspection: `python -m http.server 8765 --directory docs`.
+No change to the original observation or manual skill workflow, baseline,
+receipt contracts, or publisher permissions.

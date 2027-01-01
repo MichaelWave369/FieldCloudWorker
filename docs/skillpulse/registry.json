@@ -1,0 +1,11 @@
+{
+  "schema": "skillpulse.fleet-registry.v0.1",
+  "authority": "none",
+  "targets": [
+    {"repository": "MichaelWave369/FieldCloudWorker", "role": "CLOUD_OBSERVER", "mode": "LOCAL_PUBLIC_RECEIPTS"},
+    {"repository": "MichaelWave369/FieldDeck", "role": "OBSERVATION_DISPLAY", "mode": "CANDIDATE_ONLY"},
+    {"repository": "MichaelWave369/FieldAccord", "role": "GOVERNANCE_REVIEW", "mode": "CANDIDATE_ONLY"},
+    {"repository": "MichaelWave369/PhiBot", "role": "SCOUT_EVIDENCE", "mode": "CANDIDATE_ONLY"},
+    {"repository": "MichaelWave369/SuperPhiVessel", "role": "EVIDENCE_CONSUMER", "mode": "CANDIDATE_ONLY"}
+  ]
+}

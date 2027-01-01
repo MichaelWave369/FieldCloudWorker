@@ -1,0 +1,53 @@
+{
+  "schema": "skillpulse.review.v0.1",
+  "execution_class": "FIXED_DETERMINISTIC_SKILL_PROJECTIONS",
+  "source_repository": "MichaelWave369/FieldCloudWorker",
+  "reviewed_at": "2027-01-01T10:00:53+00:00",
+  "live_correlation_requested": true,
+  "public_get_attempts": 1,
+  "authority_granted": false,
+  "repository_write_permitted": false,
+  "model_inference_executed": false,
+  "memory_admitted": false,
+  "overall": "HOLD",
+  "skills": [
+    {
+      "skill_id": "drift-compass-lite",
+      "version": "0.1",
+      "implementation": "fixed_baseline_byte_comparison",
+      "disposition": "BASELINE_BYTES_MATCH",
+      "baseline_commit": "7c19cbd4ee35c6f29322658e24906fbc77af59a4",
+      "checked_paths": 7,
+      "changed_paths": [],
+      "unavailable_paths": [],
+      "semantic_alignment_verified": false
+    },
+    {
+      "skill_id": "github-relay-watch",
+      "version": "0.1",
+      "implementation": "observation_run_correlation",
+      "disposition": "HOLD",
+      "run_metadata_correlated": false,
+      "run_id": "53122247979",
+      "observed_at": "2027-01-01T09:56:12+00:00",
+      "freshness": "WITHIN_WINDOW",
+      "observed_outcome": "ok",
+      "pr_reviews_inspected": false,
+      "merge_ready": false,
+      "reason": "RUN_METADATA_UNAVAILABLE_OR_MISMATCH"
+    },
+    {
+      "skill_id": "continuity-ark-sentinel",
+      "version": "0.1",
+      "implementation": "bounded_receipt_consistency",
+      "disposition": "SNAPSHOT_CONSISTENT",
+      "history_rows": 30,
+      "source_sha256": {
+        "status": "2feea5d43879321adf8c32424eb438d165d3dcf25be5767efd646755aca2bf05",
+        "history": "431f8776ce84e95316c15aca30968568b8d92e8511fe8bcebeea65d7ac389279",
+        "mission": "00d51dc0c3dbe22800bbb33e4194387de5ad87a818f092ba0c63e6273090d468"
+      },
+      "independent_attestation_verified": false
+    }
+  ]
+}

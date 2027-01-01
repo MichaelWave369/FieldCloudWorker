@@ -1,0 +1,59 @@
+{
+  "schema": "skillpulse.review.v0.2",
+  "execution_class": "FIXED_DETERMINISTIC_SKILL_PROJECTIONS",
+  "source_repository": "MichaelWave369/FieldCloudWorker",
+  "reviewed_at": "2027-01-01T18:03:41+00:00",
+  "live_correlation_requested": true,
+  "public_get_attempts": 1,
+  "public_get_budget": 2,
+  "authority_granted": false,
+  "repository_write_permitted": false,
+  "model_inference_executed": false,
+  "memory_admitted": false,
+  "overall": "REVIEW_ONLY",
+  "skills": [
+    {
+      "skill_id": "drift-compass-lite",
+      "version": "0.1",
+      "implementation": "fixed_baseline_byte_comparison",
+      "disposition": "BASELINE_BYTES_MATCH",
+      "baseline_commit": "7c19cbd4ee35c6f29322658e24906fbc77af59a4",
+      "checked_paths": 7,
+      "changed_paths": [],
+      "unavailable_paths": [],
+      "semantic_alignment_verified": false
+    },
+    {
+      "skill_id": "github-relay-watch",
+      "version": "0.2",
+      "implementation": "observation_run_correlation",
+      "disposition": "CORRELATED_REVIEW_ONLY",
+      "run_metadata_correlated": true,
+      "run_id": "53124079202",
+      "observed_at": "2027-01-01T10:13:47+00:00",
+      "freshness": "WITHIN_WINDOW",
+      "observed_outcome": "ok",
+      "acquisition_attempts": [
+        {
+          "code": "RESPONSE_RECEIVED"
+        }
+      ],
+      "pr_reviews_inspected": false,
+      "merge_ready": false,
+      "run_conclusion": "success"
+    },
+    {
+      "skill_id": "continuity-ark-sentinel",
+      "version": "0.1",
+      "implementation": "bounded_receipt_consistency",
+      "disposition": "SNAPSHOT_CONSISTENT",
+      "history_rows": 30,
+      "source_sha256": {
+        "status": "717ef1a7eb77a0fcbe42647ae502f43a56c8160d04bfe618e7ffe730f89ced00",
+        "history": "cb53a7e2cd9371e6d1602686e0052855d807f0b6cc556da9f09fd0b84a25b826",
+        "mission": "05a78c329035d7b780f13e0c6f0fb94e5611c63f10d775f04b3c7b5985f24e48"
+      },
+      "independent_attestation_verified": false
+    }
+  ]
+}
