@@ -28,10 +28,18 @@ const history=[
 ].map(x=>JSON.stringify(x)).join("\n")+"\n";
 const root=new URL("../docs/",import.meta.url);
 const digest=s=>createHash("sha256").update(s).digest("hex");
-const waitFor=async predicate=>{
-  for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setImmediate(r));}
-  assert.fail("DOM condition did not settle");
+// Bound elapsed time, not scheduler-dependent event-loop turn counts.
+const waitFor=async (predicate, timeoutMs=2000)=>{
+  const deadline=performance.now()+timeoutMs;
+  while(performance.now()<deadline){
+    if(predicate())return;
+    await new Promise(r=>setTimeout(r,5));
+  }
+  assert.ok(predicate(),"DOM condition did not settle");
 };
+test("readiness helper still refuses a permanently false condition",async()=>{
+  await assert.rejects(waitFor(()=>false,25),/DOM condition did not settle/);
+});
 test("Evidence Desk events: validated display/filter, local export, failure and refresh race",async()=>{
   const html=await readFile(new URL("skillpulse/index.html",root),"utf8");
   const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
@@ -60,6 +68,8 @@ test("Evidence Desk events: validated display/filter, local export, failure and 
     if(path==="../history.jsonl")return new Response(history);
     // Existing registry/archive load only from their fixed local fixture files.
     assert.ok(path==="./registry.json"||/^\.\/archive\/(index\.json|run-[0-9]+\.json)$/.test(path));
+    // Deliberately delayed local fixture read: event-loop turns are not elapsed time.
+    await new Promise(resolve=>setTimeout(resolve,75));
     return new Response(await readFile(new URL("skillpulse/"+path.slice(2),root)));
   };
   try{
