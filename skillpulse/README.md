@@ -200,3 +200,7 @@ Three fictional descriptors with input/output contracts, exact-version dependenc
 ## R10 Cross-Repository Evidence Bridge
 
 [Evidence bridge](../docs/skillpulse/evidence-bridge.html) and [source mapping contract](EVIDENCE_BRIDGE_R10.md). Seven exact public source pins, four direct consumer contracts, three conceptual mapping candidates and one unknown. Local fictional scenario reports preserve repeated-run and skipped-local discrepancies, never imply import or authorization.
+
+## R11 Simulated Skill Orchestration
+
+[Offline rehearsal](../docs/skillpulse/orchestration.html) and [contract](SIMULATED_ORCHESTRATION_R11.md). Ordered fictional dependency trace, exact compatibility and conservative budget holds. No actual skill invocation, model calls, network or executable workflow generation.
