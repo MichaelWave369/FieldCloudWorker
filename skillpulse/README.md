@@ -187,3 +187,8 @@ Hosted PRs must execute the Node tests (no missing-Node skip in PR CI).
 The original status/history/mission, archive, registry, R04–R06 trust
 verifiers, observation worker, workflow, permissions and schedule remain
 unchanged. No real enrollment, new platform integration, or authority.
+
+## R08 Skill Capability Catalog
+
+[Read-only catalog](../docs/skillpulse/catalog.html) and [versioned contract](CAPABILITY_CATALOG_R08.md).
+Three fictional descriptors with input/output contracts, exact-version dependencies and explicit no-authority classification. Structural validation is deterministic; no runtime invocation, compatibility certification, private skills, enrollment or network discovery.
