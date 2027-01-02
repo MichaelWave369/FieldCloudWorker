@@ -196,3 +196,7 @@ Three fictional descriptors with input/output contracts, exact-version dependenc
 ## R09 Compatibility Laboratory
 
 [Offline lab](../docs/skillpulse/compatibility.html) and [contract](COMPATIBILITY_LAB_R09.md). Compare exact input/output contracts, transitive dependencies and fictional environment capabilities. Incompatible and unknown remain explicit, and no assessment grants authority.
+
+## R10 Cross-Repository Evidence Bridge
+
+[Evidence bridge](../docs/skillpulse/evidence-bridge.html) and [source mapping contract](EVIDENCE_BRIDGE_R10.md). Seven exact public source pins, four direct consumer contracts, three conceptual mapping candidates and one unknown. Local fictional scenario reports preserve repeated-run and skipped-local discrepancies, never imply import or authorization.
