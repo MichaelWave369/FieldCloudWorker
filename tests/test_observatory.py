@@ -1,6 +1,7 @@
 """Verify archive custody offline and execute browser data-model tests when Node exists."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -33,13 +34,18 @@ class ObservatoryTests(unittest.TestCase):
                         "model_inference_executed", "memory_admitted"):
                 self.assertIs(json.loads(report)[key], False)
 
-    @unittest.skipUnless(shutil.which("node"), "Node unavailable; run node --test separately")
+    @unittest.skipUnless(shutil.which("node") or
+                         (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GITHUB_EVENT_NAME") == "pull_request"),
+                         "Node unavailable; run node --test separately")
     def test_offline_observatory_model(self):
+        self.assertIsNotNone(shutil.which("node"), "Required PR Observatory tests need Node")
         result = subprocess.run(
-            ["node", "--test", "tests/test_observatory.mjs"],
+            ["node", "--test", "tests/test_observatory.mjs", "tests/test_observatory_dom.mjs"],
             cwd=ROOT, capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        if os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GITHUB_EVENT_NAME") == "pull_request":
+            print(result.stdout, flush=True)
 
 
 if __name__ == "__main__":

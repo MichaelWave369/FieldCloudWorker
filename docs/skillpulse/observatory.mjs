@@ -128,7 +128,64 @@ export function observationView(statusText, historyText, now = Date.now()) {
     meanGapMs: intervals.length ? gapValues.reduce((a,b)=>a+b,0)/intervals.length : null,
     maxGapMs: intervals.length ? Math.max(...gapValues) : null,
     overEight: intervals.filter(i=>i.ms>FRESH_MS).length,
-    intervals
+    intervals,
+    tasks: TASKS.map(id => ({id, outcome: s.results.find(t=>t.task===id).status})),
+    publications: records.map((r,i)=>({
+      runId:r.run_id, runAt:r.run_at, outcome:r.overall,
+      okCount:r.ok_count, errorCount:r.error_count,
+      gapMs:i===0?null:intervals[i-1].ms
+    }))
+  };
+}
+
+export function filterPublications(view, filter="all"){
+  require(["all","error","ok"].includes(filter));
+  return view.publications.filter(r=>filter==="all"||r.outcome===filter).slice().reverse();
+}
+
+function sourceText(bytes){
+  require(bytes instanceof Uint8Array && bytes.length>0 && bytes.length<=30000);
+  return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+}
+async function sourceDigest(bytes){
+  require(globalThis.crypto?.subtle);
+  return [...new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",bytes))]
+    .map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+/** Local-only, fixed projection of the same validated, bounded source bytes. */
+export async function observationPacket(statusBytes, historyBytes, now=Date.now()){
+  // Copy first: caller-owned buffers cannot be changed between validation/hash.
+  require(statusBytes instanceof Uint8Array && historyBytes instanceof Uint8Array &&
+    statusBytes.length>0 && statusBytes.length<=30000 &&
+    historyBytes.length>0 && historyBytes.length<=30000 && Number.isSafeInteger(now));
+  const status=Uint8Array.from(statusBytes), history=Uint8Array.from(historyBytes);
+  const view=observationView(sourceText(status),sourceText(history),now);
+  const projectedAt=new Date(now).toISOString();
+  const [statusHash, historyHash]=await Promise.all([sourceDigest(status),sourceDigest(history)]);
+  return {
+    schema:"skillpulse.observatory-evidence.v0.1",
+    source_repository:REPO,
+    projected_at:projectedAt,
+    evidence_kind:"LOCAL_PUBLIC_RECEIPT_PROJECTION",
+    authority_granted:false,
+    repository_write_permitted:false,
+    source_files:[
+      {path:"status.json",sha256:statusHash},
+      {path:"history.jsonl",sha256:historyHash}
+    ],
+    latest:{run_id:view.runId,run_at:view.runAt,trigger:view.trigger,outcome:view.outcome,
+      age_ms:view.ageMs,freshness:view.freshness,tasks:view.tasks.map(t=>({id:t.id,outcome:t.outcome}))},
+    retained_history:{
+      publications:view.count,distinct_run_ids:view.uniqueRunCount,
+      ok_publications:view.okCount,error_publications:view.errorCount,
+      mean_interval_ms:view.meanGapMs,max_interval_ms:view.maxGapMs,
+      intervals_over_eight_hours:view.overEight,
+      rows:view.publications.map(r=>({run_id:r.runId,run_at:r.runAt,outcome:r.outcome,
+        ok_count:r.okCount,error_count:r.errorCount,previous_interval_ms:r.gapMs}))
+    },
+    limits:["BROWSER_CLOCK","BOUNDED_HISTORY","PUBLICATION_INTERVALS_NOT_UPTIME",
+      "HASHES_NOT_IDENTITY_PROOF","NO_AUTHORITY"]
   };
 }
 
@@ -238,8 +295,42 @@ function el(tag,text,cls){
 function link(label,href){const a=el("a",label);a.href=href;return a;}
 function set(id,text){document.getElementById(id).textContent=text;}
 function panelError(id){set(id,"Unavailable or invalid evidence. No result inferred.");}
+const TASK_LABELS={heartbeat:"Heartbeat",repo_layout:"Repository layout",github_repo_metrics:"Repository metrics"};
+function renderTimeline(view){
+  const filter=document.getElementById("publication-filter").value;
+  const list=document.getElementById("publication-list");
+  const publications=filterPublications(view,filter);
+  set("publication-count",publications.length+" of "+view.count+" retained publications");
+  list.replaceChildren();
+  if(!publications.length){list.append(el("p","No publications match this filter.","muted"));return;}
+  for(const r of publications){
+    const row=el("article",undefined,"pub-row"), identity=el("div",undefined,"pub-identity");
+    identity.append(link("Run "+r.runId,runURL(r.runId)),el("span",utc(r.runAt),"small muted"));
+    row.append(identity,el("span",r.outcome==="ok"?"Observed OK":"Observed error",
+      r.outcome==="ok"?"pill fine":"pill warn"),
+      el("span",r.okCount+"/3 OK · "+r.errorCount+" errors","pub-count"),
+      el("span",r.gapMs===null?"First retained":duration(r.gapMs)+" interval","small muted pub-gap"));
+    list.append(row);
+  }
+}
+function renderTasks(view){
+  const container=document.getElementById("latest-tasks");
+  container.replaceChildren();
+  for(const t of view.tasks){
+    const row=el("div",undefined,"task-row");
+    row.append(el("span",TASK_LABELS[t.id]),el("span",t.outcome==="ok"?"OK":"Error",
+      t.outcome==="ok"?"pill fine":"pill warn"));
+    container.append(row);
+  }
+}
+function resetDesk(message){
+  document.getElementById("export-evidence").disabled=true;
+  document.getElementById("publication-filter").disabled=true;
+  set("publication-count","—");
+  for(const id of ["latest-tasks","publication-list","export-status"])set(id,message);
+}
 
-function renderObservation(view) {
+function renderObservation(view, updateDesk=true) {
   const freshness=document.getElementById("freshness");
   freshness.textContent=labels[view.freshness];
   freshness.className=view.freshness==="WITHIN_WINDOW"?"metric-value fine":"metric-value warn";
@@ -248,6 +339,7 @@ function renderObservation(view) {
   set("fresh-note",view.ageMs<0?"Browser clock appears before receipt time.":view.freshness==="STALE"?"Eight-hour window exceeded.":duration(view.remainingMs)+" remaining in eight-hour window.");
   const meta=document.getElementById("observation-meta");
   meta.replaceChildren(el("span",utc(view.runAt)+" · "+view.trigger+" · "+view.outcome.toUpperCase()+" · "+view.okCount+"/"+view.count+" healthy publications · "+view.uniqueRunCount+" distinct run IDs"),link("Source run",runURL(view.runId)));
+  if(updateDesk){renderTasks(view);renderTimeline(view);}
   const chart=document.getElementById("gap-chart");
   chart.replaceChildren();
   if(!view.intervals.length){chart.append(el("p","One receipt only; no interval can be calculated.","muted"));return;}
@@ -294,25 +386,67 @@ async function loadFleet(){
     list.append(row);
   }
 }
-let cachedObservation=null;
+let cachedObservation=null, observationGeneration=0, exporting=false;
 function renderCached(){
-  if(cachedObservation)renderObservation(observationView(...cachedObservation));
+  if(cachedObservation)renderObservation(observationView(cachedObservation.status,cachedObservation.history),false);
 }
 async function loadObservation(){
+  const generation=++observationGeneration;
   cachedObservation=null;
+  for(const id of ["freshness","age","mean","long","max-gap"])set(id,"—");
+  set("fresh-note","Loading public receipts…");
+  set("observation-meta","Loading public receipts…");set("gap-chart","Loading history…");
+  resetDesk("Loading public receipts…");
   try{
-    const [status,history]=await Promise.all([readText("../status.json",30000),readText("../history.jsonl",30000)]);
+    const [statusBytes,historyBytes]=await Promise.all([readBytes("../status.json",30000),readBytes("../history.jsonl",30000)]);
+    const status=sourceText(statusBytes),history=sourceText(historyBytes);
     const view=observationView(status,history);
-    cachedObservation=[status,history];
+    if(generation!==observationGeneration)return;
+    cachedObservation={status,history,statusBytes,historyBytes};
     renderObservation(view);
+    document.getElementById("publication-filter").disabled=false;
+    document.getElementById("export-evidence").disabled=exporting;
+    set("export-status","Export the complete validated receipt set as a local JSON file.");
   }catch{
+    if(generation!==observationGeneration)return;
+    cachedObservation=null;
     for(const id of ["freshness","age","mean","long","max-gap"])set(id,"—");
     set("fresh-note","No current observation established.");
     panelError("observation-meta");panelError("gap-chart");
+    resetDesk("Unavailable or invalid evidence. No result inferred.");
+  }
+}
+async function exportEvidence(){
+  if(!cachedObservation||exporting)return;
+  const selected=cachedObservation;
+  const generation=observationGeneration;
+  const button=document.getElementById("export-evidence");
+  exporting=true;button.disabled=true;
+  set("export-status","Preparing local evidence packet…");
+  let url=null;
+  try{
+    const packet=await observationPacket(selected.statusBytes,selected.historyBytes);
+    // Do not download a superseded report after a new refresh begins.
+    if(generation!==observationGeneration||selected!==cachedObservation)return;
+    url=URL.createObjectURL(new Blob([JSON.stringify(packet,null,2)+"\n"],{type:"application/json"}));
+    const anchor=el("a");
+    anchor.href=url;anchor.download="skillpulse-observation-"+packet.latest.run_id+".json";
+    document.body.append(anchor);
+    try{anchor.click();}finally{anchor.remove();}
+    set("export-status","Local download requested. No repository or network write.");
+  }catch{
+    if(generation===observationGeneration)set("export-status","Export unavailable. No evidence file created.");
+  }finally{
+    if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);
+    exporting=false;button.disabled=!cachedObservation;
   }
 }
 if(typeof document!=="undefined"){
   document.getElementById("refresh").addEventListener("click",loadObservation);
+  document.getElementById("export-evidence").addEventListener("click",exportEvidence);
+  document.getElementById("publication-filter").addEventListener("change",()=>{
+    if(cachedObservation)renderTimeline(observationView(cachedObservation.status,cachedObservation.history));
+  });
   setInterval(renderCached,60000);
   Promise.allSettled([loadObservation(),loadArchive().catch(()=>panelError("archives")),loadFleet().catch(()=>panelError("fleet"))]);
 }
