@@ -151,3 +151,39 @@ keys and malformed timestamps remain fail-closed. Unit tests now construct
 deterministic synthetic status/history fixtures instead of depending on
 mutable production receipt files. The original worker and its CI schedule
 are unchanged.
+
+
+## R07 Fleet Observatory — Evidence Desk
+
+The page's read-only **Publication timeline** shows the retained set of up
+to 30 validated publication rows in reverse chronological order, including
+repeated workflow run IDs. Filter by all, OK or error publications.
+Each row shows its source run link, receipt time, observation outcome,
+task counts, and interval from the preceding retained publication; the
+oldest retained row has no known predecessor. Latest task outcomes are
+from the matching status receipt, not independent task execution.
+The retained counts and intervals are not uptime, availability, or
+missed-schedule metrics.
+
+The explicit **Download evidence JSON** control produces a local
+`skillpulse.observatory-evidence.v0.1` file from the complete validated
+status/history pair, regardless of the timeline filter. It includes the
+browser projection time, latest receipt/freshness, fixed task outcomes,
+bounded publication rows and summary, SHA-256 hashes of the exact source
+response bytes (not reserialized JSON), and explicit no-authority flags.
+The export does not include arbitrary task details or raw source payloads.
+It performs no additional network fetch, upload, or repository write.
+Hashes are reproducibility aids, not authentication or independent
+measurement. Stale or future-dated valid receipts remain visible and are
+labeled as such; malformed or mismatched source pairs clear the view and
+disable export. Missing Web Crypto prevents export without inventing a
+digest. Concurrent refreshes accept only the latest request; a pending
+export cannot download superseded data.
+
+The new deterministic Node tests cover the projection, filtering, exact
+byte digests, freshness and sample bounds, malformed inputs, mock DOM
+events, local download, invalid refresh and out-of-order refresh results.
+Hosted PRs must execute the Node tests (no missing-Node skip in PR CI).
+The original status/history/mission, archive, registry, R04–R06 trust
+verifiers, observation worker, workflow, permissions and schedule remain
+unchanged. No real enrollment, new platform integration, or authority.
