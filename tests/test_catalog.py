@@ -10,7 +10,7 @@ class CatalogTests(unittest.TestCase):
                          "Node unavailable; run catalog tests separately")
     def test_catalog_node(self):
         self.assertIsNotNone(shutil.which("node"), "Hosted catalog proof requires Node")
-        result = subprocess.run(["node", "--test", "tests/test_catalog.mjs"], cwd=ROOT,
+        result = subprocess.run(["node", "--test", "tests/test_catalog.mjs", "tests/test_compatibility.mjs"], cwd=ROOT,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         print(result.stdout, flush=True)

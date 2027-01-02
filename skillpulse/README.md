@@ -192,3 +192,7 @@ unchanged. No real enrollment, new platform integration, or authority.
 
 [Read-only catalog](../docs/skillpulse/catalog.html) and [versioned contract](CAPABILITY_CATALOG_R08.md).
 Three fictional descriptors with input/output contracts, exact-version dependencies and explicit no-authority classification. Structural validation is deterministic; no runtime invocation, compatibility certification, private skills, enrollment or network discovery.
+
+## R09 Compatibility Laboratory
+
+[Offline lab](../docs/skillpulse/compatibility.html) and [contract](COMPATIBILITY_LAB_R09.md). Compare exact input/output contracts, transitive dependencies and fictional environment capabilities. Incompatible and unknown remain explicit, and no assessment grants authority.
