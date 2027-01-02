@@ -1,0 +1,5 @@
+# R09 post-merge test-harness repair
+
+R09 PR #12 exact 3a26fa3baee3b22cc401cef4b0f6cc4613a1c07f passed hosted 113/113 and separate independent compatibility review. Merge c43c4520c20e886e98be694db5dbe1109974f317 had identical tree. Main run 53226841815 failed in the unchanged R07 mock DOM test at waitFor line 33 / readiness line 67. Publication skipped. Preserve that negative result.
+
+The original helper gave only 100 setImmediate turns; file/Web Crypto completion depends on elapsed time and host scheduling. Reproduced same readiness assertion on an exact-LF archive of the failed main commit by delaying fixed local fixture reads 75 ms. No remote calls or production source changes. This repair intentionally retains the delay, waits on the identical predicate with a bounded 2-second elapsed deadline, and adds a permanently false predicate refusal test. No existing assertion removed, no policy/test skip/retry bypass. Full Linux CI, exact independent review and post-merge deployment still required. R10 held until verified.
