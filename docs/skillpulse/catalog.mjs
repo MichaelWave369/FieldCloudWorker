@@ -78,4 +78,4 @@ export function renderCatalog(root, doc, catalog=CATALOG) {
     root.append(p);root.dataset.state="invalid";
   }
 }
-if (typeof document!=="undefined") renderCatalog(document.getElementById("catalog"),document);
+if (typeof document!=="undefined" && document.getElementById("catalog")) renderCatalog(document.getElementById("catalog"),document);
