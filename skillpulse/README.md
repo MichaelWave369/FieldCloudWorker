@@ -204,3 +204,7 @@ Three fictional descriptors with input/output contracts, exact-version dependenc
 ## R11 Simulated Skill Orchestration
 
 [Offline rehearsal](../docs/skillpulse/orchestration.html) and [contract](SIMULATED_ORCHESTRATION_R11.md). Ordered fictional dependency trace, exact compatibility and conservative budget holds. No actual skill invocation, model calls, network or executable workflow generation.
+
+## R12 Supervised Pilot Readiness
+
+[Read-only readiness assessment](../docs/skillpulse/readiness.html) and [pilot gate proposal](SUPERVISED_PILOT_READINESS_R12.md). Historical R08–R11 ledger, architecture, compatibility matrices, explicit negative evidence and open risks. Live pilot remains HELD. No authorization, installation, enrollment, production activation or real workflow.
